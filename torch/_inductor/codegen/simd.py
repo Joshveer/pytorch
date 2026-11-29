@@ -894,7 +894,7 @@ class SIMDKernel(Kernel[CSEVariableType], Generic[CSEVariableType]):
         current_group = 0
         for length_group in lengths:
             # Use the node's factorization when splitting this same flat domain.
-            if 2 <= len(length_group) <= 3 and current_group < len(remaining):
+            if 1 <= len(length_group) <= 3 and current_group < len(remaining):
                 extent = sympy_product(length_group)
                 if sv.known_equal_shape_products(remaining[current_group], extent):
                     remaining[current_group] = extent
@@ -3082,7 +3082,20 @@ class SIMDScheduling(BaseScheduling):
                 return False
 
         if node1.is_reduction() and node2.is_reduction():
-            reduction_can_fuse = numel1 == numel2 and rnumel1 == rnumel2
+            reduction_can_fuse = rnumel1 == rnumel2 and (
+                numel1 == numel2
+                or (
+                    self.scheduler is not None
+                    and self.scheduler._shared_reshape_reduction_read(node1, node2)
+                    is not None
+                    and all(
+                        SIMDKernel.is_compatible(
+                            (numel1, rnumel1), n.get_ranges(), reduction_numel=rnumel1
+                        )
+                        for n in [*node1.get_nodes(), *node2.get_nodes()]
+                    )
+                )
+            )
             if not reduction_can_fuse:
                 from torch._inductor.scheduler import MixOrderReduction
 
@@ -3439,9 +3452,18 @@ class SIMDScheduling(BaseScheduling):
 
         def fits_in_main_body(n):
             _, (node_numel, node_rnumel) = n.group
-            return (node_numel == numel and node_rnumel == rnumel) or (
-                node_numel == numel * rnumel and node_rnumel == 1
-            )
+            return (
+                node_rnumel == rnumel
+                and (
+                    node_numel == numel
+                    or (
+                        n.is_reduction()
+                        and V.graph.sizevars.known_equal_shape_products(
+                            node_numel, numel
+                        )
+                    )
+                )
+            ) or (node_numel == numel * rnumel and node_rnumel == 1)
 
         def fits_outside_reduction(n):
             _, (node_numel, node_rnumel) = n.group

@@ -11440,7 +11440,9 @@ class Scheduler:
         )
 
     # StarDep doesn't match MemoryDep, and indirect indexing is not fusible.
-    def _same_flat_reshape_access(self, read: Dep, write: Dep) -> bool:
+    def _same_flat_reshape_access(
+        self, read: Dep, write: Dep, *, reduction_width: sympy.Expr | None = None
+    ) -> bool:
         if not isinstance(read, MemoryDep) or not isinstance(write, MemoryDep):
             return False
         if (
@@ -11451,6 +11453,15 @@ class Scheduler:
             or not 1 <= len(read.size) <= 3
             or not 1 <= len(write.size) <= 3
             or read.size == write.size
+            or (
+                reduction_width is not None
+                and (
+                    len(read.size) != 3
+                    or len(write.size) != 3
+                    or read.size[-1] != reduction_width
+                    or write.size[-1] != reduction_width
+                )
+            )
         ):
             return False
         # Both accesses must enumerate every element once in row-major order.
@@ -11466,8 +11477,45 @@ class Scheduler:
                 stride *= size
             if dep.index != index:
                 return False
+        if reduction_width is not None:
+            return V.graph.sizevars.known_equal_shape_products(
+                sympy_product(read.size[:-1]), sympy_product(write.size[:-1])
+            )
         return V.graph.sizevars.known_equal_shape_products(
             sympy_product(read.size), sympy_product(write.size)
+        )
+
+    def _shared_reshape_reduction_read(
+        self, node1: BaseSchedulerNode, node2: BaseSchedulerNode
+    ) -> Dep | None:
+        """Find a shared row-major read for independent reductions with equal rows."""
+        if not all(
+            isinstance(node, SchedulerNode)
+            and isinstance(node.node, ir.ComputedBuffer)
+            and isinstance(node.node.data, ir.Reduction)
+            and node.is_reduction()
+            and not node.is_native_matmul()
+            for node in (node1, node2)
+        ):
+            return None
+        if (node1.get_operation_names() & node2.ancestors) or (
+            node2.get_operation_names() & node1.ancestors
+        ):
+            return None
+        _, (numel1, rnumel1) = node1.group
+        _, (numel2, rnumel2) = node2.group
+        if rnumel1 != rnumel2 or not V.graph.sizevars.known_equal_shape_products(
+            numel1, numel2
+        ):
+            return None
+        return next(
+            (
+                lhs
+                for lhs in node1.read_writes.reads
+                for rhs in node2.read_writes.reads
+                if self._same_flat_reshape_access(lhs, rhs, reduction_width=rnumel1)
+            ),
+            None,
         )
 
     def fusable_read_and_write(self, read: Dep, write: MemoryDep) -> bool:
@@ -11841,6 +11889,13 @@ class Scheduler:
                     return _construct_return_value(
                         self.dep_size_hint(write, count_bytes), 0, False
                     )
+
+        if node1.is_reduction() and node2.is_reduction():
+            read = self._shared_reshape_reduction_read(node1, node2)
+            if read is not None:
+                return _construct_return_value(
+                    self.dep_size_hint(read, count_bytes), 0, False
+                )
 
         # This is a horizontal/common-read locality heuristic, not a
         # producer-consumer dependency match.

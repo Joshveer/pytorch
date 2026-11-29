@@ -375,6 +375,61 @@ class TestDynamicCatSplitFusion(TestCase):
         self.assertNotEqual(storage, y.untyped_storage().data_ptr())
 
 
+class TestParallelReductionFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("permuted", [False, True])
+    @parametrize("training", [False, True])
+    @config.patch(force_disable_caches=True)
+    def test_dynamic_shared_input(self, device, permuted, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal kernel-count regression")
+
+        def fn(x, y):
+            right = x.transpose(0, 1) if permuted else x
+            lhs = x.sum(-1)
+            rhs = right.reshape(*y.shape, x.shape[-1]).amax(-1)
+            return lhs.reshape(y.shape) + rhs
+
+        torch._dynamo.reset()
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        expected_kernels = 1 + int(permuted) + 3 * int(training)
+        shapes = (
+            ((6, 10, 32), (4, 15)),
+            ((8, 15, 48), (5, 24)),
+            ((9, 14, 17), (6, 21)),
+        )
+        for index, (source, target) in enumerate(shapes):
+            x = torch.randn(source, device=device, requires_grad=training)
+            y = torch.empty(target, device=device)
+            for tensor in (x, y):
+                for dim in range(tensor.ndim):
+                    torch._dynamo.mark_dynamic(tensor, dim)
+
+            if index == 0:
+                actual, codes = run_and_get_code(compiled, x, y)
+                self.assertEqual(
+                    sum(code.count("= async_compile.metal(") for code in codes),
+                    expected_kernels,
+                )
+            else:
+                actual = compiled(x, y)
+            expected = fn(x, y)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            if training:
+                weight = torch.randn_like(expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, x, weight),
+                    torch.autograd.grad(expected, x, weight),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+
+        if not permuted:
+            self.assertEqual(counter.frame_count, 1)
+
+
 class TestGuardedShapeFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -722,6 +777,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestDynamicCatSplitFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestParallelReductionFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,
