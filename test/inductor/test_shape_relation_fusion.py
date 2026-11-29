@@ -8,6 +8,7 @@ import sympy
 import torch
 import torch.nn.functional as F
 from torch._dynamo.source import LocalSource
+from torch._dynamo.testing import CompileCounterWithBackend
 from torch._dynamo.utils import counters
 from torch._guards import compile_context, CompileContext, tracing, TracingContext
 from torch._inductor import config
@@ -291,6 +292,87 @@ class TestSplitHeadFusion(TestCase):
         self.assertEqual(
             sum(code.count(f"= async_compile.{backend}(") for code in codes), 1
         )
+
+
+class TestDynamicCatSplitFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("shift", [0, 1])
+    @parametrize("training", [False, True])
+    @config.patch(force_disable_caches=True)
+    def test_reduction_epilogues(self, device, shift, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal kernel-count regression")
+
+        def fn(x, y):
+            joined = torch.cat((x.sum(-1), y.amax(-1)), dim=1)
+            a, b = joined.split([x.size(1) - shift, y.size(1) + shift], dim=1)
+            return a.sin(), b.cos()
+
+        torch._dynamo.reset()
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        expected_kernels = (4 if shift else 2) + (2 if training else 0)
+        for rows, left, right, width in ((17, 31, 47, 16), (19, 23, 59, 32)):
+            inputs = tuple(
+                torch.randn(rows, size, width, device=device, requires_grad=training)
+                for size in (left, right)
+            )
+            for tensor in inputs:
+                for dim in range(tensor.ndim):
+                    torch._dynamo.mark_dynamic(tensor, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, *inputs)
+                self.assertEqual(
+                    sum(code.count("= async_compile.metal(") for code in codes),
+                    expected_kernels,
+                )
+            else:
+                actual = compiled(*inputs)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(*inputs)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            if training:
+                grads = tuple(torch.randn_like(out) for out in expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, inputs, grads),
+                    torch.autograd.grad(expected, inputs, grads),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+
+    @config.patch(force_disable_caches=True)
+    def test_mixed_dtype(self, device):
+        def fn(x, y):
+            a, b = torch.cat((x, y), dim=1).split([x.size(1), y.size(1)], dim=1)
+            return a + 1, b + 1
+
+        x = torch.randint(-5, 6, (17, 31), device=device, dtype=torch.int32)
+        y = torch.randn(17, 47, device=device, dtype=torch.float32)
+        torch._dynamo.mark_dynamic(x, 1)
+        torch._dynamo.mark_dynamic(y, 1)
+        self.assertEqual(torch.compile(fn, fullgraph=True)(x, y), fn(x, y))
+
+    @config.patch(force_disable_caches=True)
+    def test_escaped_split_views(self, device):
+        def fn(x, y):
+            a, b = torch.cat((x, y), dim=1).split([x.size(1), y.size(1)], dim=1)
+            return a, b, a.sin()
+
+        x = torch.randn(31, 17, device=device).T
+        y = torch.randn(47, 17, device=device).T
+        torch._dynamo.mark_dynamic(x, 1)
+        torch._dynamo.mark_dynamic(y, 1)
+        actual = torch.compile(fn, fullgraph=True)(x, y)
+        expected = fn(x, y)
+        self.assertEqual(actual, expected)
+        for out, eager_out in zip(actual[:2], expected[:2]):
+            self.assertEqual(out.stride(), eager_out.stride())
+            self.assertEqual(out.storage_offset(), eager_out.storage_offset())
+        storage = actual[0].untyped_storage().data_ptr()
+        self.assertEqual(storage, actual[1].untyped_storage().data_ptr())
+        self.assertNotEqual(storage, x.untyped_storage().data_ptr())
+        self.assertNotEqual(storage, y.untyped_storage().data_ptr())
 
 
 class TestGuardedShapeFusion(TestCase):
@@ -637,6 +719,12 @@ instantiate_parametrized_tests(TestShapeRelationSimplify)
 instantiate_parametrized_tests(TestEqualityGuardPolicy)
 instantiate_device_type_tests(
     TestSplitHeadFusion, globals(), except_for=("xpu", "privateuse1"), allow_mps=True
+)
+instantiate_device_type_tests(
+    TestDynamicCatSplitFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
 )
 instantiate_device_type_tests(
     TestGuardedShapeFusion, globals(), except_for=("xpu", "privateuse1"), allow_mps=True

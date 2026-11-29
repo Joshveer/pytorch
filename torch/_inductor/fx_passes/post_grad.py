@@ -2541,6 +2541,23 @@ def is_valid_cat_splitwithsizes(match):
     if len(cat_inputs) != len(split_sizes):
         return False
 
+    # The symbolic rewrite can change the layout and storage of the split views.
+    # Limit it to results consumed by out-of-place pointwise operators.
+    if any(isinstance(size, (torch.fx.Node, torch.SymInt)) for size in split_sizes):
+        for item in split_node.users:
+            if item.target is not operator.getitem:
+                return False
+            for user in item.users:
+                target = user.target
+                if (
+                    user.op != "call_function"
+                    or not isinstance(target, torch._ops.OpOverload)
+                    or target._schema.is_mutable
+                    or torch.Tag.pointwise not in target.tags
+                    or any(ret.alias_info is not None for ret in target._schema.returns)
+                ):
+                    return False
+
     for cat_input, split_size in zip(cat_inputs, split_sizes):
         # each cat input tensor's size along dim
         # should match the corresponding split size
@@ -2551,7 +2568,14 @@ def is_valid_cat_splitwithsizes(match):
             # output; indexing them on the canonical dim would raise
             return False
         cat_input_size = cat_input.meta["val"].size(dim)
-        if cat_input_size != split_size:
+        # Bypassing cat must preserve the dtype of each split result.
+        if cat_input.meta["val"].dtype != cat_node.meta["val"].dtype:
+            return False
+        if isinstance(split_size, torch.fx.Node):
+            split_size = split_size.meta.get("val")
+        if not isinstance(split_size, (int, torch.SymInt)) or not statically_known_true(
+            cat_input_size == split_size
+        ):
             return False
 
     # Like a clone in remove_noop_ops, each split output is a copy of its cat input,
