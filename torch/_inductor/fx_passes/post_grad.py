@@ -10,6 +10,8 @@ from collections.abc import Callable, Iterator, Sequence
 from typing import Any, cast, TypeVar
 from typing_extensions import ParamSpec
 
+import sympy
+
 import torch
 import torch._inductor as inductor
 import torch.utils._pytree as pytree
@@ -2029,6 +2031,68 @@ def replace_integer_mm_with_right_eye(match, source, row_ramp, column_ramp):
     replacement.meta.update(output.meta)
     output.replace_all_uses_with(replacement)
     match.erase_nodes()
+
+
+def _known_unit_inner_dimension(match: Match) -> bool:
+    left = match.kwargs["left"].meta.get("val")
+    right = match.kwargs["right"].meta.get("val")
+    output = match.output_node().meta.get("val")
+    if not (
+        isinstance(left, torch.Tensor)
+        and isinstance(right, torch.Tensor)
+        and isinstance(output, torch.Tensor)
+        and left.ndim == right.ndim == output.ndim == 2
+        and left.dtype == right.dtype == output.dtype == torch.int32
+        and left.device == right.device == output.device
+        and left.device.type == "mps"
+    ):
+        return False
+    rows, cols = left.size(0), right.size(1)
+    max_dim = torch.iinfo(torch.int32).max
+    return (
+        statically_known_true(sym_eq(left.size(1), 1))
+        and statically_known_true(sym_eq(right.size(0), 1))
+        and statically_known_true(rows <= max_dim)
+        and statically_known_true(cols <= max_dim)
+        # The native tiled kernel is faster for larger outer products.
+        and statically_known_true(rows * cols <= 128**2)
+        and statically_known_true(sym_eq(output.shape, (rows, cols)))
+        and statically_known_true(
+            sym_eq(output.stride(), make_contiguous_strides_for(output.shape))
+        )
+    )
+
+
+@register_lowering_pattern(
+    CallFunction(
+        aten.mm.default,
+        KeywordArg("left"),
+        KeywordArg("right"),
+        _users=MULTIPLE,
+    ),
+    extra_check=_known_unit_inner_dimension,
+    pass_number=2,
+)
+def lower_single_term_integer_mm(match, left, right):
+    load_left, load_right = left.make_loader(), right.make_loader()
+
+    def multiply(index):
+        row, col = index
+        a = ops.to_dtype_bitcast(
+            load_left((row, sympy.S.Zero)), torch.uint32, torch.int32
+        )
+        b = ops.to_dtype_bitcast(
+            load_right((sympy.S.Zero, col)), torch.uint32, torch.int32
+        )
+        # Unsigned multiplication produces the exact low 32 bits.
+        return ops.to_dtype_bitcast(ops.mul(a, b), torch.int32, torch.uint32)
+
+    return ir.Pointwise.create(
+        device=left.get_device(),
+        dtype=torch.int32,
+        inner_fn=multiply,
+        ranges=[left.get_size()[0], right.get_size()[1]],
+    )
 
 
 noop_registry: dict[Any, Any] = {}

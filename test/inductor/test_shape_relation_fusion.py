@@ -2018,6 +2018,97 @@ class TestIntegerIdentityMatmulFusion(TestCase):
         self.assertEqual(actual[1], want)
 
 
+class TestUnitContractionIntegerMatmul(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("kind", ["single", "large", "multiple", "float"])
+    @config.patch(force_disable_caches=True)
+    def test_pointwise_epilogue(self, device, kind):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal integer matrix multiplication")
+
+        def fn(x, y):
+            return ((x * 3) @ y) + 5
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        shapes = ((129, 137), (143, 131)) if kind == "large" else ((17, 31), (23, 37))
+        for rows, cols in shapes:
+            k = 3 if kind == "multiple" else 1
+            if kind == "float":
+                x = torch.randn(rows, k, device=device, requires_grad=True)
+                y = torch.randn(k, cols, device=device, requires_grad=True)
+            else:
+                x = torch.randint(
+                    -(2**31), 2**31, (rows, k), dtype=torch.int32, device=device
+                )
+                y = torch.randint(
+                    -(2**31), 2**31, (k, cols), dtype=torch.int32, device=device
+                )
+                x[0, 0] = -(2**31)
+                y[0, 0] = -(2**31)
+            limit = 256 if kind == "large" else 128
+            torch._dynamo.mark_dynamic(x, 0, min=2, max=limit)
+            torch._dynamo.mark_dynamic(y, 1, min=2, max=limit)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x, y)
+                calls = sum(
+                    c.count("torch.ops.aten.mm.default(")
+                    + c.count("extern_kernels.mm(")
+                    for c in codes
+                )
+                if kind == "float":
+                    self.assertGreater(calls, 0)
+                else:
+                    self.assertEqual(calls, int(kind != "single"))
+                    self.assertEqual(
+                        sum(c.count("= async_compile.metal(") for c in codes),
+                        1 if kind == "single" else 2,
+                    )
+            else:
+                actual = compiled(x, y)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(x, y)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            if kind == "single":
+                wide = (x * 3).to(torch.int64) * y.to(torch.int64)
+                self.assertEqual(actual, wide.to(torch.int32) + 5)
+            if kind == "float":
+                weight = torch.randn_like(expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, (x, y), weight),
+                    torch.autograd.grad(expected, (x, y), weight),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+
+    @parametrize("rows,cols", [(7, 11), (1, 11), (7, 1), (0, 11), (7, 0)])
+    @config.patch(force_disable_caches=True)
+    def test_raw_strided_product(self, device, rows, cols):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal integer matrix multiplication")
+
+        def fn(x, y):
+            product = x @ y
+            return product, product.bitwise_xor(31)
+
+        storage = torch.arange(
+            2 * max(rows, cols) + 4, dtype=torch.int32, device=device
+        )
+        x = storage[1 : 1 + 2 * rows : 2].unsqueeze(1)
+        y = storage[2 : 2 + 2 * cols : 2].unsqueeze(0)
+        if rows > 1:
+            torch._dynamo.mark_dynamic(x, 0, min=2, max=128)
+        if cols > 1:
+            torch._dynamo.mark_dynamic(y, 1, min=2, max=128)
+        actual, expected = torch.compile(fn, fullgraph=True)(x, y), fn(x, y)
+        self.assertEqual(actual, expected)
+        self.assertEqual(actual[0].stride(), expected[0].stride())
+        self.assertEqual(actual[0].storage_offset(), expected[0].storage_offset())
+        self.assertFalse(torch._C._is_alias_of(actual[0], storage))
+        self.assertFalse(torch._C._is_alias_of(*actual))
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -2528,6 +2619,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestIntegerIdentityMatmulFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestUnitContractionIntegerMatmul,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,
