@@ -184,15 +184,15 @@ class TestShapeRelationSimplify(TestCase):
         # 9 satisfies the known fact but not the proposed cancellation.
         self.assertEqual(sv.simplify(expr).subs(c, 9), 8)
 
-    @parametrize("grouped", [False, True])
-    def test_symbolic_divisor_requires_proven_positive_factors(self, grouped):
+    @parametrize("kind", ["single", "grouped", "additive"])
+    def test_symbolic_divisor_requires_proven_positive_factors(self, kind):
         env = ShapeEnv()
         c, h, j = sympy.symbols("s0 s1 s2", integer=True, positive=True)
         env.var_to_range[c] = ValueRanges(0, 1024)
         env.var_to_range[h] = env.var_to_range[j] = ValueRanges(2, 64)
-        divisor = h * j if grouped else h
+        divisor = {"single": h, "grouped": h * j, "additive": h + j}[kind]
         quotient = FloorDiv(c, divisor)
-        expr = 2 * divisor * quotient
+        expr = sympy.expand(2 * divisor * quotient)
         sv = SizeVarAllocator(env)
 
         env.divisible.add(Mod(c, 3))
@@ -201,6 +201,10 @@ class TestShapeRelationSimplify(TestCase):
         before = (list(env.guards), dict(env.replacements), set(env.divisible))
         self.assertEqual(sv.simplify(expr), 2 * c)
         self.assertEqual(sv.simplify(quotient), quotient)
+        if kind == "additive":
+            self.assertEqual(sv.simplify(expr + h), 2 * c + h)
+            incomplete = expr + h * quotient
+            self.assertEqual(sv.simplify(incomplete), incomplete)
         self.assertEqual(
             before, (list(env.guards), dict(env.replacements), set(env.divisible))
         )
@@ -234,7 +238,7 @@ class TestShapeRelationSimplify(TestCase):
 class TestSplitHeadFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
-    @parametrize("kind", ["single", "grouped", "expanded"])
+    @parametrize("kind", ["single", "grouped", "additive", "expanded"])
     @parametrize("training", [False, True])
     @config.patch(force_disable_caches=True)
     def test_symbolic_head_count(self, device, kind, training):
@@ -246,6 +250,8 @@ class TestSplitHeadFusion(TestCase):
             heads = shape.size(0)
             if kind == "grouped":
                 heads *= shape.size(1)
+            elif kind == "additive":
+                heads += shape.size(1)
             softmax = x.softmax(-1)
             if kind == "expanded":
                 dims = (batch, tokens, heads, channels // heads)
@@ -256,12 +262,11 @@ class TestSplitHeadFusion(TestCase):
         counter = CompileCounterWithBackend("inductor")
         compiled = torch.compile(fn, backend=counter, fullgraph=True)
         expected_kernels = 1 + int(training) + int(kind == "expanded")
-        for tokens, channels, heads, groups in (
-            (19, 144, 6, 4),
-            (23, 240, 5, 3),
-            (17, 216, 9, 4),
+        channels = (160, 240, 234) if kind == "additive" else (144, 240, 216)
+        for width, (tokens, heads, groups) in zip(
+            channels, ((19, 6, 4), (23, 5, 3), (17, 9, 4)), strict=True
         ):
-            x = torch.randn(2, tokens, channels, device=device, requires_grad=training)
+            x = torch.randn(2, tokens, width, device=device, requires_grad=training)
             shape = torch.empty(heads, groups, device=device)
             for tensor, dims in ((x, (1, 2)), (shape, (0, 1))):
                 for dim in dims:

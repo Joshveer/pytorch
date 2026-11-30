@@ -337,7 +337,7 @@ class SizeVarAllocator:
                 # fact and positive divisor factors. A symbolic shape can be zero.
                 ranges = self.shape_env.var_to_range
                 if (
-                    (divisor.is_Symbol or divisor.is_Mul)
+                    (divisor.is_Symbol or divisor.is_Mul or divisor.is_Add)
                     and base.is_Symbol
                     and not self.shape_env.num_deferred_runtime_asserts
                     and not free_unbacked_symbols((base, divisor))
@@ -345,7 +345,11 @@ class SizeVarAllocator:
                         term.is_Symbol
                         and (bounds := ranges.get(term)) is not None
                         and bounds.lower > 0
-                        for term in sympy.Mul.make_args(divisor)
+                        for term in (
+                            divisor.args
+                            if divisor.is_Add
+                            else sympy.Mul.make_args(divisor)
+                        )
                     )
                     and (base_bounds := ranges.get(base)) is not None
                     and base_bounds.lower >= 0
@@ -372,6 +376,23 @@ class SizeVarAllocator:
         # Keep grouping, tiling and index normalization in the same form:
         # e.g. 16*T*(C//8) -> 2*T*C when Mod(C, 8) == 0 is known.
         if self.shape_env.divisible and expr.has(FloorDiv):
+            if expr.is_Add and not self.shape_env.num_deferred_runtime_asserts:
+                for quotient in sorted(
+                    expr.atoms(FloorDiv), key=sympy.default_sort_key
+                ):
+                    _, divisor = quotient.args
+                    if not divisor.is_Add:
+                        continue
+                    # Expansion separates the terms of the divisor. Factor only
+                    # the coefficient of this quotient, preserving other terms.
+                    coefficient = expr.coeff(quotient)
+                    if not coefficient.is_Add:
+                        continue
+                    factored = sympy.factor_terms(coefficient) * quotient
+                    if factored.is_Mul:
+                        reduced = cancel_divisible_factor(factored)
+                        if reduced != factored:
+                            expr = sympy.expand(expr - coefficient * quotient + reduced)
             expr = sympy.expand(
                 expr.replace(lambda node: node.is_Mul, cancel_divisible_factor)
             )
