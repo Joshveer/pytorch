@@ -1773,6 +1773,156 @@ class TestKnownSortedRampFusion(TestCase):
             self.assertEqual(actual[1], expected[1])
 
 
+class TestSingletonEmbeddingBagFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize(
+        "kind,training",
+        [
+            ("single", False),
+            ("single", True),
+            ("pairs", False),
+            ("reverse", False),
+        ],
+    )
+    @config.patch(force_disable_caches=True)
+    def test_dynamic_singleton_bags(self, device, kind, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal kernel-count regression")
+
+        def fn(x):
+            weight = x.sum(-1)
+            rows, features = weight.shape
+            torch._check(rows <= 128)
+            torch._check(features <= 1024)
+            indices = torch.arange(rows, device=x.device)
+            if kind == "reverse":
+                indices = torch.arange(rows - 1, -1, -1, device=x.device)
+            offsets = torch.arange(
+                0, rows, 2 if kind == "pairs" else 1, device=x.device
+            )
+            return F.embedding_bag(indices, weight, offsets, mode="sum").sin()
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        for shape in ((17, 31, 24), (23, 37, 32)):
+            x = torch.randn(shape, device=device, requires_grad=training)
+            for dim in range(x.ndim):
+                torch._dynamo.mark_dynamic(x, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x)
+                self.assertEqual(
+                    sum(
+                        line.lstrip()
+                        .partition("(")[0]
+                        .removeprefix("generated_kernel_")
+                        .isdigit()
+                        for code in codes
+                        for line in code.splitlines()
+                    ),
+                    2 if kind == "single" and not training else 4,
+                )
+                if not training:
+                    self.assertEqual(
+                        sum(
+                            code.count(
+                                "torch.ops.aten._embedding_bag_forward_only.default("
+                            )
+                            for code in codes
+                        ),
+                        int(kind != "single"),
+                    )
+            else:
+                actual = compiled(x)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(x)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            if training:
+                weights = torch.randn_like(expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, x, weights),
+                    torch.autograd.grad(expected, x, weights),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+
+    @parametrize("kind", ["single", "weighted", "padding", "last_offset", "auxiliary"])
+    @config.patch(force_disable_caches=True)
+    def test_fresh_storage_and_nondefault_bags(self, device, kind):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal embedding-bag semantics")
+
+        def fn(x):
+            torch._check(x.size(0) <= 128)
+            torch._check(x.size(1) <= 1024)
+            ramp = torch.arange(x.size(0), device=x.device)
+            if kind == "weighted":
+                weights = torch.full((x.size(0),), 2.0, device=x.device)
+                return (
+                    F.embedding_bag(
+                        ramp, x, ramp, mode="sum", per_sample_weights=weights
+                    ),
+                )
+            if kind == "padding":
+                return (F.embedding_bag(ramp, x, ramp, mode="sum", padding_idx=0),)
+            if kind == "last_offset":
+                return (
+                    F.embedding_bag(
+                        ramp, x, ramp, mode="sum", include_last_offset=True
+                    ),
+                )
+            if kind == "auxiliary":
+                value, offsets, _, _ = torch.ops.aten._embedding_bag_forward_only(
+                    x, ramp, ramp
+                )
+                return value, offsets
+            return (F.embedding_bag(ramp, x, ramp, mode="sum"),)
+
+        # Offset and strided input with a distinct, compact output.
+        x = torch.randn(19, 62, device=device)[1:18, ::2]
+        x[0, :5] = torch.tensor(
+            [-0.0, 0.0, float("inf"), float("-inf"), float("nan")], device=device
+        )
+        for dim in range(x.ndim):
+            torch._dynamo.maybe_mark_dynamic(x, dim)
+        actual = torch.compile(fn, fullgraph=True)(x)
+        expected = fn(x)
+        self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4, equal_nan=True)
+        self.assertEqual(actual[0].stride(), expected[0].stride())
+        self.assertEqual(actual[0][0, :2].signbit(), expected[0][0, :2].signbit())
+        self.assertFalse(torch._C._is_alias_of(actual[0], x))
+
+    @config.patch(force_disable_caches=True)
+    def test_native_stride_overflow_still_raises(self, device):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal uses uint32 embedding-bag strides")
+
+        from torch._inductor.fx_passes.post_grad import (
+            _embedding_bag_has_one_row_per_bag,
+        )
+
+        graph = torch.fx.Graph()
+        weight = graph.placeholder("weight")
+        weight.meta["val"] = torch.empty(3, device=device).as_strided(
+            (1, 3), (2**32, 1)
+        )
+        ramp = graph.call_function(
+            torch.ops.prims.iota.default, (1,), {"start": 0, "step": 1}
+        )
+        ramp.meta["val"] = torch.arange(1, device=device)
+        output = graph.call_function(torch.ops.aten.clone.default, (weight,))
+        output.meta["val"] = torch.empty((1, 3), device=device)
+        match = SimpleNamespace(
+            kwargs={"weight": weight, "indices": ramp, "offsets": ramp},
+            output_node=lambda: output,
+        )
+        with self.assertRaisesRegex(RuntimeError, "uint32_t"):
+            torch.ops.aten._embedding_bag_forward_only(
+                weight.meta["val"], ramp.meta["val"], ramp.meta["val"]
+            )
+        self.assertFalse(_embedding_bag_has_one_row_per_bag(match))
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -2271,6 +2421,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestKnownSortedRampFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestSingletonEmbeddingBagFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,

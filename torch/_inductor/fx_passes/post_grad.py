@@ -26,7 +26,7 @@ from torch._inductor.custom_graph_pass import (
     CustomInferenceAwareGraphPass,
     get_custom_graph_passes,
 )
-from torch._inductor.virtualized import ops  # noqa: F401
+from torch._inductor.virtualized import ops
 from torch._logging import trace_structured
 from torch._prims_common import (
     canonicalize_dim,
@@ -44,7 +44,7 @@ from torch.fx.experimental.symbolic_shapes import (
 from torch.fx.passes.reinplace import _is_view_op
 from torch.utils._ordered_set import OrderedSet
 
-from .. import config, inductor_prims, ir, pattern_matcher  # noqa: F401
+from .. import config, inductor_prims, ir, pattern_matcher
 from ..codegen.common import custom_backend_passes
 from ..fx_utils import (
     FakeTensorUpdater,
@@ -1891,6 +1891,86 @@ def lower_ascending_integer_ramp_sort(match, ramp):
     return (
         L[aten.clone.default](ramp),
         L[prims.convert_element_type.default](ramp, torch.int64),
+    )
+
+
+def _embedding_bag_has_one_row_per_bag(match: Match) -> bool:
+    weight = match.kwargs["weight"].meta.get("val")
+    output = match.output_node().meta.get("val")
+    if not (
+        isinstance(weight, torch.Tensor)
+        and isinstance(output, torch.Tensor)
+        and weight.ndim == output.ndim == 2
+        and weight.device.type == "mps"
+        and weight.device == output.device
+        and weight.dtype == output.dtype == torch.float32
+        and statically_known_true(sym_eq(weight.shape, output.shape))
+        and statically_known_true(sym_eq(output.stride(), (output.size(1), 1)))
+    ):
+        return False
+    rows, features = weight.shape
+    row_stride, feature_stride = weight.stride()
+    max_index = torch.iinfo(torch.uint32).max
+    # Native MPS narrows dimensions and strides before computing offsets.
+    if not all(
+        statically_known_true(fact)
+        for fact in (
+            rows > 0,
+            features > 0,
+            rows * features <= max_index,
+            row_stride >= 0,
+            feature_stride >= 0,
+            row_stride <= max_index,
+            feature_stride <= max_index,
+            (rows - 1) * row_stride + (features - 1) * feature_stride <= max_index,
+        )
+    ):
+        return False
+    for key in ("indices", "offsets"):
+        ramp = _zero_based_mps_iota(match.kwargs[key])
+        if not (
+            ramp is not None
+            and ramp.device == weight.device
+            and statically_known_true(sym_eq(ramp.size(0), rows))
+        ):
+            return False
+    return True
+
+
+@register_lowering_pattern(
+    CallFunction(
+        operator.getitem,
+        CallFunction(
+            aten._embedding_bag_forward_only.default,
+            KeywordArg("weight"),
+            KeywordArg("indices"),
+            KeywordArg("offsets"),
+        ),
+        0,
+        _users=MULTIPLE,
+    ),
+    extra_check=_embedding_bag_has_one_row_per_bag,
+    pass_number=2,
+)
+def lower_singleton_embedding_bags(match, weight, indices, offsets):
+    # Metal runs this pointwise epilogue more efficiently on its own grid.
+    if isinstance(weight, ir.TensorBox) and weight.get_reduction_type() is not None:
+        name = weight.realize()
+        if name is not None:
+            V.graph.no_fuse_buffer_names.add(name)
+    load = weight.make_loader()
+
+    def row(index):
+        value = load(index)
+        # MPS bag sums start at positive zero, including for one item.
+        zero = ops.constant(0.0, torch.float32)
+        return ops.where(ops.eq(value, zero), zero, value)
+
+    return ir.Pointwise.create(
+        device=weight.get_device(),
+        dtype=weight.get_dtype(),
+        inner_fn=row,
+        ranges=weight.get_size(),
     )
 
 
