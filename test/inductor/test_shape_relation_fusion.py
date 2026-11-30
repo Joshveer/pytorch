@@ -36,6 +36,7 @@ from torch.testing._internal.common_utils import (
     TestCase,
 )
 from torch.utils._sympy.functions import FloorDiv, Max, Mod
+from torch.utils._sympy.value_ranges import ValueRanges
 
 
 class TestShapeRelationSimplify(TestCase):
@@ -183,6 +184,32 @@ class TestShapeRelationSimplify(TestCase):
         # 9 satisfies the known fact but not the proposed cancellation.
         self.assertEqual(sv.simplify(expr).subs(c, 9), 8)
 
+    @parametrize("grouped", [False, True])
+    def test_symbolic_divisor_requires_proven_positive_factors(self, grouped):
+        env = ShapeEnv()
+        c, h, j = sympy.symbols("s0 s1 s2", integer=True, positive=True)
+        env.var_to_range[c] = ValueRanges(0, 1024)
+        env.var_to_range[h] = env.var_to_range[j] = ValueRanges(2, 64)
+        divisor = h * j if grouped else h
+        quotient = FloorDiv(c, divisor)
+        expr = 2 * divisor * quotient
+        sv = SizeVarAllocator(env)
+
+        env.divisible.add(Mod(c, 3))
+        self.assertEqual(sv.simplify(expr), expr)
+        env.divisible.add(Mod(c, divisor))
+        before = (list(env.guards), dict(env.replacements), set(env.divisible))
+        self.assertEqual(sv.simplify(expr), 2 * c)
+        self.assertEqual(sv.simplify(quotient), quotient)
+        self.assertEqual(
+            before, (list(env.guards), dict(env.replacements), set(env.divisible))
+        )
+        env.var_to_range[h] = ValueRanges(0, 64)
+        self.assertEqual(sv.simplify(expr), expr)
+        env.var_to_range[h] = ValueRanges(2, 64)
+        env.num_deferred_runtime_asserts = 1
+        self.assertEqual(sv.simplify(expr), expr)
+
     def test_do_not_cancel_partial_coefficient_or_unknown_symbol(self):
         env = ShapeEnv()
         c = env.create_unbacked_symint().node.expr
@@ -206,6 +233,62 @@ class TestShapeRelationSimplify(TestCase):
 
 class TestSplitHeadFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("kind", ["single", "grouped", "expanded"])
+    @parametrize("training", [False, True])
+    @config.patch(force_disable_caches=True)
+    def test_symbolic_head_count(self, device, kind, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal kernel-count regression")
+
+        def fn(x, shape):
+            batch, tokens, channels = x.shape
+            heads = shape.size(0)
+            if kind == "grouped":
+                heads *= shape.size(1)
+            softmax = x.softmax(-1)
+            if kind == "expanded":
+                dims = (batch, tokens, heads, channels // heads)
+                return softmax.view(*dims, 1).expand(*dims, 2) * 2
+            return softmax.view(batch, tokens, heads, channels // heads) * 2
+
+        torch._dynamo.reset()
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        expected_kernels = 1 + int(training) + int(kind == "expanded")
+        for tokens, channels, heads, groups in (
+            (19, 144, 6, 4),
+            (23, 240, 5, 3),
+            (17, 216, 9, 4),
+        ):
+            x = torch.randn(2, tokens, channels, device=device, requires_grad=training)
+            shape = torch.empty(heads, groups, device=device)
+            for tensor, dims in ((x, (1, 2)), (shape, (0, 1))):
+                for dim in dims:
+                    torch._dynamo.mark_dynamic(tensor, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x, shape)
+                self.assertEqual(
+                    sum(code.count("= async_compile.metal(") for code in codes),
+                    expected_kernels,
+                )
+            else:
+                actual = compiled(x, shape)
+            expected = fn(x, shape)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            if training:
+                weight = torch.randn_like(expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, x, weight),
+                    torch.autograd.grad(expected, x, weight),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+        self.assertEqual(counter.frame_count, 1)
+
+        invalid = torch.randn(2, 17, 217, device=device, requires_grad=training)
+        with self.assertRaisesRegex(RuntimeError, "invalid for input of size"):
+            compiled(invalid, shape)
 
     @parametrize("kind", ["softmax", "rmsnorm", "layernorm"])
     def test_dynamic_split_forward_backward(self, device, kind):

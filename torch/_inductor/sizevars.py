@@ -321,6 +321,7 @@ class SizeVarAllocator:
         self._simplify_loops = self.make_simplify_loops_cache()
 
     def simplify(self, expr: Expr):
+        """Simplify a size expression using shape facts already recorded by tracing."""
         expr = sympy.expand(expr).xreplace(self.replacements)
         if not expr.has(FloorDiv, Max):
             return expr
@@ -332,6 +333,29 @@ class SizeVarAllocator:
                 if not isinstance(factor, FloorDiv):
                     continue
                 base, divisor = factor.args
+                # Limit this to backed extents with an established divisibility
+                # fact and positive divisor factors. A symbolic shape can be zero.
+                ranges = self.shape_env.var_to_range
+                if (
+                    (divisor.is_Symbol or divisor.is_Mul)
+                    and base.is_Symbol
+                    and not self.shape_env.num_deferred_runtime_asserts
+                    and not free_unbacked_symbols((base, divisor))
+                    and all(
+                        term.is_Symbol
+                        and (bounds := ranges.get(term)) is not None
+                        and bounds.lower > 0
+                        for term in sympy.Mul.make_args(divisor)
+                    )
+                    and (base_bounds := ranges.get(base)) is not None
+                    and base_bounds.lower >= 0
+                    and self.shape_env.replace(Mod(base, divisor))
+                    in self.shape_env.divisible
+                ):
+                    remaining = sympy.Mul(coefficient, *factors)
+                    rest = remaining.extract_multiplicatively(divisor * factor)
+                    if rest is not None:
+                        return self.simplify(rest * base)
                 # Only cancel a constant divisor already proved by ShapeEnv.
                 # Do not infer divisibility from an example size or add guards.
                 if (
