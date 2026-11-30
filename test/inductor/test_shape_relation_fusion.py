@@ -1401,6 +1401,81 @@ class TestCompleteMaskedScatterFusion(TestCase):
                 run(src[:-1], base, ref)
 
 
+class TestCompleteNonzeroRangeFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("partial", [False, True])
+    @parametrize("training", [False, True])
+    @torch._dynamo.config.patch(capture_dynamic_output_shape_ops=True)
+    @config.patch(force_disable_caches=True)
+    def test_indexed_reduction(self, device, partial, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal kernel-count regression")
+
+        def fn(x, ref):
+            width, cap = x.size(1), ref.size(0)
+            if not partial:
+                torch._check(width <= 128)
+                torch._check(width <= cap)
+            ramp = torch.arange(width, device=x.device)
+            indices = torch.nonzero(ramp < cap).flatten()
+            torch._check(indices.numel() == (cap if partial else width))
+            return x.sum(-1).index_select(1, indices).sin()
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        for rows, cols, depth, cap in ((17, 31, 24, 41), (23, 37, 32, 53)):
+            x = torch.randn(rows, cols, depth, device=device, requires_grad=training)
+            ref = torch.empty(cols - 7 if partial else cap, device=device)
+            for tensor in (x, ref):
+                for dim in range(tensor.ndim):
+                    torch._dynamo.mark_dynamic(tensor, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x, ref)
+                self.assertEqual(
+                    sum(code.count("= async_compile.metal(") for code in codes),
+                    5 if training else (3 if partial else 1),
+                )
+            else:
+                actual = compiled(x, ref)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(x, ref)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            if training:
+                weight = torch.randn_like(expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, x, weight),
+                    torch.autograd.grad(expected, x, weight),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+
+    @parametrize("kind", ["flattened", "raw", "unbacked"])
+    @torch._dynamo.config.patch(capture_dynamic_output_shape_ops=True)
+    @config.patch(force_disable_caches=True)
+    def test_coordinate_storage_and_shape(self, device, kind):
+        def fn(x, ref):
+            width, cap = x.size(0), ref.size(0)
+            torch._check(width <= cap)
+            ramp = torch.arange(width, device=x.device)
+            coordinates = torch.nonzero(ramp < cap)
+            if kind != "unbacked":
+                torch._check(coordinates.size(0) == width)
+            result = coordinates if kind == "raw" else coordinates.flatten()
+            return ramp, result, result.size(0)
+
+        x, ref = torch.empty(31, device=device), torch.empty(41, device=device)
+        for t in (x, ref):
+            torch._dynamo.mark_dynamic(t, 0)
+        compiled = torch.compile(fn, fullgraph=True)
+        actual, expected = compiled(x, ref), fn(x, ref)
+        self.assertEqual(actual, expected)
+        self.assertEqual(actual[1].stride(), expected[1].stride())
+        self.assertFalse(torch._C._is_alias_of(actual[0], actual[1]))
+        with self.assertRaises(RuntimeError):
+            compiled(x, ref[:17])
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -1869,6 +1944,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestCompleteMaskedScatterFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestCompleteNonzeroRangeFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,

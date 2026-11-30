@@ -35,7 +35,12 @@ from torch._prims_common import (
     is_integer_dtype,
     make_contiguous_strides_for,
 )
-from torch.fx.experimental.symbolic_shapes import statically_known_true, sym_eq
+from torch.fx.experimental.symbolic_shapes import (
+    free_unbacked_symbols,
+    resolve_unbacked_bindings,
+    statically_known_true,
+    sym_eq,
+)
 from torch.fx.passes.reinplace import _is_view_op
 from torch.utils._ordered_set import OrderedSet
 
@@ -1667,6 +1672,65 @@ def _masked_scatter_replaces_the_entire_tensor(match: Match) -> bool:
 )
 def lower_complete_masked_scatter(match, base, ramp, bound, src):
     return L[aten.clone.default](src)
+
+
+def _nonzero_mask_selects_the_entire_ramp(match: Match) -> bool:
+    ramp = _bounded_zero_based_mps_iota(match.kwargs["ramp"], match.kwargs["bound"])
+    node = match.output_node()
+    output = node.meta.get("val")
+    if not (
+        ramp is not None
+        and isinstance(output, torch.Tensor)
+        and output.ndim == 2
+        and output.dtype == torch.int64
+        and output.device == ramp.device
+    ):
+        return False
+    n = ramp.size(0)
+    if not (
+        statically_known_true(n > 0)
+        and statically_known_true(sym_eq(output.shape, (n, 1)))
+        and statically_known_true(sym_eq(output.stride(), (1, n)))
+    ):
+        return False
+    if bindings := node.meta.get("unbacked_bindings"):
+        shape_env = V.fake_mode.shape_env
+        if shape_env is None:
+            return False
+        resolved = resolve_unbacked_bindings(shape_env, bindings)
+        # The replacement cannot define the original data-dependent count.
+        if resolved is None or any(
+            free_unbacked_symbols(shape_env.replace(symbol)) for symbol in resolved
+        ):
+            return False
+    for user in node.users:
+        if user.op == "call_function" and user.target is aten.sym_size.int:
+            continue
+        value = user.meta.get("val")
+        # Raw Metal nonzero can expose a different singleton-axis stride.
+        if not (
+            user.op == "call_function"
+            and user.target is aten.reshape.default
+            and isinstance(value, torch.Tensor)
+            and statically_known_true(sym_eq(value.shape, (n,)))
+            and statically_known_true(sym_eq(value.stride(), (1,)))
+        ):
+            return False
+    return True
+
+
+@register_lowering_pattern(
+    CallFunction(
+        aten.nonzero.default,
+        CallFunction(aten.lt.Scalar, KeywordArg("ramp"), KeywordArg("bound")),
+        _users=MULTIPLE,
+    ),
+    extra_check=_nonzero_mask_selects_the_entire_ramp,
+    pass_number=2,
+)
+def lower_nonzero_complete_ramp(match, ramp, bound):
+    copied = L[aten.clone.default](ramp)
+    return L[aten.permute.default](L[aten.unsqueeze.default](copied, 0), [1, 0])
 
 
 noop_registry: dict[Any, Any] = {}
