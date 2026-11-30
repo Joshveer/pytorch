@@ -1560,7 +1560,7 @@ def same_meta(node1: torch.fx.Node, node2: torch.fx.Node):
     )
 
 
-def _zero_based_mps_iota(iota) -> torch.Tensor | None:
+def _zero_based_mps_iota(iota, dtype: torch.dtype = torch.int64) -> torch.Tensor | None:
     if not (
         isinstance(iota, fx.Node)
         and iota.op == "call_function"
@@ -1574,7 +1574,7 @@ def _zero_based_mps_iota(iota) -> torch.Tensor | None:
     if not (
         isinstance(value, torch.Tensor)
         and value.device.type == "mps"
-        and value.dtype == torch.int64
+        and value.dtype == dtype
         and value.ndim == 1
     ):
         return None
@@ -1823,6 +1823,38 @@ def lower_complete_iota_histogram(match, labels, minimum):
     return L[aten.full.default](
         list(labels.get_size()), 1, device=labels.get_device(), dtype=torch.int64
     )
+
+
+def _range_search_is_identity(match: Match) -> bool:
+    boundary = _zero_based_mps_iota(match.kwargs["boundary"], torch.int32)
+    values = _zero_based_mps_iota(match.kwargs["values"], torch.int32)
+    out = match.output_node().meta.get("val")
+    return (
+        boundary is not None
+        and values is not None
+        and isinstance(out, torch.Tensor)
+        and out.ndim == 1
+        and out.dtype == torch.int64
+        and boundary.device == values.device == out.device
+        and statically_known_true(values.size(0) <= boundary.size(0))
+        and statically_known_true(boundary.size(0) <= torch.iinfo(torch.int32).max)
+        and statically_known_true(sym_eq(out.shape, values.shape))
+        and statically_known_true(sym_eq(out.stride(), (1,)))
+    )
+
+
+@register_lowering_pattern(
+    CallFunction(
+        aten.searchsorted.Tensor,
+        KeywordArg("boundary"),
+        KeywordArg("values"),
+        _users=MULTIPLE,
+    ),
+    extra_check=_range_search_is_identity,
+    pass_number=2,
+)
+def lower_identity_range_search(match, boundary, values):
+    return L[prims.convert_element_type.default](values, torch.int64)
 
 
 noop_registry: dict[Any, Any] = {}

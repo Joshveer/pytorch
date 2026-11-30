@@ -1625,6 +1625,76 @@ class TestCompleteBincountRangeFusion(TestCase):
             self.assertEqual(actual[1], expected[1])
 
 
+class TestCoveredRangeSearchFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("kind", ["covered", "shorter", "right"])
+    @parametrize("training", [False, True])
+    @config.patch(force_disable_caches=True)
+    def test_range_search(self, device, kind, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal kernel-count regression")
+
+        def fn(x, ref):
+            n, c = x.size(1), ref.size(0)
+            if kind != "shorter":
+                torch._check(n <= c)
+                torch._check(c <= 128)
+            v = torch.arange(n, device=x.device, dtype=torch.int32)
+            b = torch.arange(c, device=x.device, dtype=torch.int32)
+            result = (
+                torch.searchsorted(b, v, right=True)
+                if kind == "right"
+                else torch.searchsorted(b, v)
+            )
+            return (x.sum(-1) + result).sin()
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        for rows, cols, depth, cap in ((17, 31, 24, 47), (23, 37, 32, 53)):
+            x = torch.randn(rows, cols, depth, device=device, requires_grad=training)
+            ref = torch.empty(cols - 5 if kind == "shorter" else cap, device=device)
+            for tensor in (x, ref):
+                for dim in range(tensor.ndim):
+                    torch._dynamo.mark_dynamic(tensor, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x, ref)
+                self.assertEqual(
+                    sum(
+                        code.count("torch.ops.aten.searchsorted.Tensor(")
+                        for code in codes
+                    ),
+                    int(kind != "covered"),
+                )
+                self.assertEqual(
+                    sum(
+                        line.lstrip()
+                        .partition("(")[0]
+                        .removeprefix("generated_kernel_")
+                        .isdigit()
+                        for code in codes
+                        for line in code.splitlines()
+                    ),
+                    (1 if kind == "covered" else 3) + int(training),
+                )
+            else:
+                actual = compiled(x, ref)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(x, ref)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            if training:
+                weight = torch.randn_like(expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, x, weight),
+                    torch.autograd.grad(expected, x, weight),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+        if kind == "covered":
+            with self.assertRaises(RuntimeError):
+                compiled(x, ref[:17])
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -2111,6 +2181,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestCompleteBincountRangeFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestCoveredRangeSearchFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,
