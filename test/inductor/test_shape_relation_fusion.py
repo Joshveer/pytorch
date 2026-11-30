@@ -2259,6 +2259,89 @@ class TestUnfoldWindowFusion(TestCase):
                 )
 
 
+class TestLayerNormCropFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("kind", ["crop", "normalized_axis", "shared", "view", "eps"])
+    @config.patch(force_disable_caches=True)
+    def test_preserves_layout_and_observed_norm(self, device, kind):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal LayerNorm crop regression")
+
+        def fn(x, marker):
+            start, size = marker.shape
+            extent = x.size(-1) if kind == "normalized_axis" else x.size(1)
+            torch._check(start + size < extent)
+            if kind == "eps":
+                norm = F.layer_norm(x, (x.size(-1),), eps=1e-3)
+            else:
+                norm = F.layer_norm(x, (x.size(-1),))
+            if kind == "normalized_axis":
+                return (norm[..., start : start + size].sin(),)
+            cut = norm[:, start : start + size, :]
+            if kind == "view":
+                return (cut,)
+            return (norm, cut.sin()) if kind == "shared" else (cut.sin(),)
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        expected_kernels = 1 if kind in ("crop", "view") else 2
+        for shape, window in (((17, 79, 64), (11, 31)), ((23, 83, 96), (13, 37))):
+            x, marker = (
+                torch.randn(shape, device=device),
+                torch.empty(window, device=device),
+            )
+            for tensor, bounds in (
+                (x, ((16, 24), (70, 100), (64, 128))),
+                (marker, ((10, 18), (20, 44))),
+            ):
+                for dim, (lo, hi) in enumerate(bounds):
+                    torch._dynamo.mark_dynamic(tensor, dim, min=lo, max=hi)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x, marker)
+                self.assertEqual(
+                    sum(c.count("= async_compile.metal(") for c in codes),
+                    expected_kernels,
+                )
+            else:
+                actual = compiled(x, marker)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(x, marker)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            for got, want in zip(actual, expected, strict=True):
+                self.assertEqual(got.stride(), want.stride())
+
+    @config.patch(force_disable_caches=True)
+    def test_nonfinite_discarded_rows_keep_original_backward(self, device):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal LayerNorm crop regression")
+
+        def fn(x, marker):
+            start, size = marker.shape
+            torch._check(start + size < x.size(1))
+            return F.layer_norm(x, (x.size(-1),))[:, start : start + size, :].sin()
+
+        x = torch.randn(17, 79, 64, device=device)
+        x[0, 0, 0] = float("nan")
+        x[1, 0, 0] = float("inf")
+        x.requires_grad_()
+        marker = torch.empty(11, 31, device=device)
+        for tensor in (x, marker):
+            for dim in range(tensor.ndim):
+                torch._dynamo.mark_dynamic(tensor, dim)
+        actual, codes = run_and_get_code(torch.compile(fn, fullgraph=True), x, marker)
+        self.assertEqual(sum(c.count("= async_compile.metal(") for c in codes), 3)
+        expected = fn(x, marker)
+        self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+        weight = torch.randn_like(expected)
+        (actual_grad,) = torch.autograd.grad(actual, x, weight)
+        (expected_grad,) = torch.autograd.grad(expected, x, weight)
+        self.assertEqual(
+            actual_grad, expected_grad, atol=2e-4, rtol=2e-4, equal_nan=True
+        )
+        self.assertTrue(expected_grad[:2, 0, :].isnan().all().item())
+
+
 class TestNestedIntegerExtremaFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -2849,6 +2932,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestUnfoldWindowFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestLayerNormCropFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,

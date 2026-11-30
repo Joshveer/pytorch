@@ -3,6 +3,7 @@ import copy
 import functools
 import itertools
 import logging
+import operator
 import types
 from collections.abc import Sequence
 
@@ -526,6 +527,87 @@ def fold_same_size_nearest(graph: torch.fx.Graph) -> None:
         graph.erase_node(node)
 
 
+def move_layer_norm_crop(graph: torch.fx.Graph) -> None:
+    for crop in graph.find_nodes(op="call_function", target=operator.getitem):
+        if (
+            crop.op != "call_function"
+            or crop.target is not operator.getitem
+            or len(crop.args) != 2
+            or crop.kwargs
+        ):
+            continue
+        norm, key = crop.args
+        if not (
+            isinstance(norm, torch.fx.Node)
+            and norm.op == "call_function"
+            and norm.target is torch.nn.functional.layer_norm
+            and len(norm.args) == 2
+            and not norm.kwargs
+            and len(norm.users) == 1
+            and norm.next is crop
+            and isinstance(key, tuple)
+            and len(key) == 3
+            and all(isinstance(part, slice) for part in key)
+            and key[0] == key[2] == slice(None)
+            and key[1].step is None
+        ):
+            continue
+        source, shape = norm.args
+        if (
+            not isinstance(source, torch.fx.Node)
+            or not isinstance(shape, (tuple, list))
+            or len(shape) != 1
+        ):
+            continue
+        x = source.meta.get("example_value")
+        y = crop.meta.get("example_value")
+        if not (
+            isinstance(x, torch.Tensor)
+            and x.ndim == 3
+            and x.device.type == "mps"
+            and x.dtype == torch.float32
+            # Discarded nonfinite rows can have NaN gradients even with zero
+            # upstream gradient. Moving the crop would replace those with zeros.
+            and not x.requires_grad
+            and isinstance(y, torch.Tensor)
+            and y.ndim == 3
+        ):
+            continue
+
+        def scalar(a):
+            return a.meta.get("example_value") if isinstance(a, torch.fx.Node) else a
+
+        start, end = map(scalar, (key[1].start, key[1].stop))
+        width = scalar(shape[0])
+        if not all(isinstance(a, (int, torch.SymInt)) for a in (start, end, width)):
+            continue
+        if not (
+            statically_known_true(sym_eq(width, x.size(2)))
+            and statically_known_true(width > 0)
+            and statically_known_true(start >= 0)
+            and statically_known_true(end > start)
+            and statically_known_true(end <= x.size(1))
+            and statically_known_true(sym_eq(y.shape, (x.size(0), end - start, width)))
+        ):
+            continue
+        if not crop.users or any(
+            user.op != "call_method" or user.target != "sin" for user in crop.users
+        ):
+            continue
+        with graph.inserting_before(norm):
+            cut = graph.call_function(operator.getitem, (source, key))
+            updated = graph.call_function(norm.target, (cut, shape))
+            updated.meta.update(crop.meta)
+            sliced = x[:, start:end, :]
+            cut.meta["example_value"] = sliced
+            updated.meta["example_value"] = torch.nn.functional.layer_norm(
+                sliced, (width,)
+            )
+        crop.replace_all_uses_with(updated)
+        graph.erase_node(crop)
+        graph.erase_node(norm)
+
+
 def pre_grad_passes(
     gm: torch.fx.GraphModule,
     example_inputs: Sequence[object] = (),
@@ -621,6 +703,9 @@ def pre_grad_passes(
         )
         GraphTransformObserver(gm, "fold_same_size_nearest").apply_graph_pass(
             fold_same_size_nearest
+        )
+        GraphTransformObserver(gm, "move_layer_norm_crop").apply_graph_pass(
+            move_layer_norm_crop
         )
 
     for pre_grad_custom_pass in get_custom_graph_passes(config.pre_grad_custom_pass):
