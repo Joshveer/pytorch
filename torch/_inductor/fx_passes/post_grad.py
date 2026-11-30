@@ -2539,12 +2539,12 @@ def _has_only_layout_insensitive_users(views: Sequence[torch.fx.Node]) -> bool:
     return True
 
 
-def is_valid_cat_splitwithsizes(match):
+def is_valid_cat_split(match):
     cat_nodes = filter_nodes(match.nodes, aten.cat)
-    split_nodes = filter_nodes(match.nodes, aten.split_with_sizes)
-    if len(split_nodes) != 1 or len(cat_nodes) != 1:
+    if len(cat_nodes) != 1:
         return False
-    split_node, cat_node = split_nodes[0], cat_nodes[0]
+    split_node, cat_node = match.nodes[-1], cat_nodes[0]
+    scalar_split = split_node.target is aten.split.Tensor
 
     # the cat node has other users: can't eliminate
     if len(cat_node.users) > 1:
@@ -2558,10 +2558,19 @@ def is_valid_cat_splitwithsizes(match):
     rank = cat_node.meta["val"].ndim
     dim = _canonicalize_dim_arg(rank, get_arg_value(split_node, 2, "dim"))
     cat_dim = _canonicalize_dim_arg(rank, get_arg_value(cat_node, 1, "dim"))
-    if dim != cat_dim:
+    if dim != cat_dim or not 0 <= dim < rank:
         return False
 
-    split_sizes = get_arg_value(split_node, 1, "split_sizes")
+    if scalar_split:
+        # The final chunk may be shorter than the scalar split size.
+        parts = split_node.meta.get("val")
+        if not isinstance(parts, (list, tuple)) or any(
+            not isinstance(part, torch.Tensor) or part.ndim != rank for part in parts
+        ):
+            return False
+        split_sizes = [part.size(dim) for part in parts]
+    else:
+        split_sizes = get_arg_value(split_node, 1, "split_sizes")
     # the number of input tensors in cat and the
     # length of the split sizes should match
     if len(cat_inputs) != len(split_sizes):
@@ -2589,7 +2598,9 @@ def is_valid_cat_splitwithsizes(match):
 
     # Even an out-of-place pointwise op can propagate a different memory order
     # to a downstream layout-sensitive op.
-    if any(isinstance(size, (torch.fx.Node, torch.SymInt)) for size in split_sizes):
+    if scalar_split or any(
+        isinstance(size, (torch.fx.Node, torch.SymInt)) for size in split_sizes
+    ):
         views = list(split_node.users)
         if any(view.target is not operator.getitem for view in views):
             return False
@@ -2607,7 +2618,7 @@ for _split_arity, _cat_arity in itertools.product((2, 3), (1, 2)):
 
     @register_lowering_pattern(
         CallFunction(
-            aten.split_with_sizes,
+            [aten.split_with_sizes, aten.split.Tensor],
             CallFunction(
                 aten.cat,
                 KeywordArg("input_"),
@@ -2618,10 +2629,10 @@ for _split_arity, _cat_arity in itertools.product((2, 3), (1, 2)):
             *([Ignored()] * (_split_arity - 2)),
         ),
         pass_number=2,
-        extra_check=is_valid_cat_splitwithsizes,
+        extra_check=is_valid_cat_split,
         output_metadata_is_input="input_",
     )
-    def cat_splitwithsizes_replace(match, input_):
+    def cat_split_replace(match, input_):
         return input_
 
 

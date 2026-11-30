@@ -429,22 +429,82 @@ class TestDynamicCatSplitFusion(TestCase):
                     rtol=2e-4,
                 )
 
+    @parametrize("kind", ["equal", "tail", "shifted"])
+    @parametrize("training", [False, True])
     @config.patch(force_disable_caches=True)
-    def test_mixed_dtype(self, device):
+    def test_scalar_split_reduction_epilogues(self, device, kind, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal kernel-count regression")
+
         def fn(x, y):
-            a, b = torch.cat((x, y), dim=1).split([x.size(1), y.size(1)], dim=1)
+            if kind == "equal":
+                torch._check(y.size(1) == x.size(1))
+            elif kind == "shifted":
+                torch._check(y.size(1) < x.size(1))
+            else:
+                torch._check(y.size(1) <= x.size(1))
+            joined = torch.cat((x.sum(-1), y.amax(-1)), dim=1)
+            size = x.size(1) - int(kind == "shifted")
+            a, b = joined.split(size, dim=1)
+            return a.sin(), b.cos()
+
+        torch._dynamo.reset()
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        expected_kernels = 6 if training else (4 if kind == "shifted" else 2)
+        for rows, left, right, width in ((17, 31, 23, 32), (19, 37, 17, 48)):
+            sizes = (left, left if kind == "equal" else right)
+            inputs = tuple(
+                torch.randn(rows, size, width, device=device, requires_grad=training)
+                for size in sizes
+            )
+            for tensor in inputs:
+                for dim in range(tensor.ndim):
+                    torch._dynamo.mark_dynamic(tensor, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, *inputs)
+                self.assertEqual(
+                    sum(code.count("= async_compile.metal(") for code in codes),
+                    expected_kernels,
+                )
+            else:
+                actual = compiled(*inputs)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(*inputs)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            if training:
+                weights = tuple(torch.randn_like(out) for out in expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, inputs, weights),
+                    torch.autograd.grad(expected, inputs, weights),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+
+    @parametrize("scalar", [False, True])
+    @config.patch(force_disable_caches=True)
+    def test_mixed_dtype(self, device, scalar):
+        def fn(x, y):
+            if scalar:
+                torch._check(y.size(1) <= x.size(1))
+            size = x.size(1) if scalar else [x.size(1), y.size(1)]
+            a, b = torch.cat((x, y), dim=1).split(size, dim=1)
             return a + 1, b + 1
 
         x = torch.randint(-5, 6, (17, 31), device=device, dtype=torch.int32)
-        y = torch.randn(17, 47, device=device, dtype=torch.float32)
+        y = torch.randn(17, 23, device=device, dtype=torch.float32)
         torch._dynamo.mark_dynamic(x, 1)
         torch._dynamo.mark_dynamic(y, 1)
         self.assertEqual(torch.compile(fn, fullgraph=True)(x, y), fn(x, y))
 
+    @parametrize("scalar", [False, True])
     @config.patch(force_disable_caches=True)
-    def test_layout_sensitive_pointwise_consumer(self, device):
+    def test_layout_sensitive_pointwise_consumer(self, device, scalar):
         def fn(x, y):
-            a, _ = torch.cat((x, y), dim=1).split([x.size(1), y.size(1)], dim=1)
+            if scalar:
+                torch._check(y.size(1) <= x.size(1))
+            size = x.size(1) if scalar else [x.size(1), y.size(1)]
+            a, _ = torch.cat((x, y), dim=1).split(size, dim=1)
             return a.sin().as_strided((2, 2), (3, 1))
 
         x = torch.linspace(-2, 2, 17 * 31, device=device).reshape(31, 17).T
@@ -453,14 +513,18 @@ class TestDynamicCatSplitFusion(TestCase):
         torch._dynamo.mark_dynamic(y, 1)
         self.assertEqual(torch.compile(fn, fullgraph=True)(x, y), fn(x, y))
 
+    @parametrize("scalar", [False, True])
     @config.patch(force_disable_caches=True)
-    def test_escaped_split_views(self, device):
+    def test_escaped_split_views(self, device, scalar):
         def fn(x, y):
-            a, b = torch.cat((x, y), dim=1).split([x.size(1), y.size(1)], dim=1)
+            if scalar:
+                torch._check(y.size(1) <= x.size(1))
+            size = x.size(1) if scalar else [x.size(1), y.size(1)]
+            a, b = torch.cat((x, y), dim=1).split(size, dim=1)
             return a, b, a.sin()
 
         x = torch.randn(31, 17, device=device).T
-        y = torch.randn(47, 17, device=device).T
+        y = torch.randn(23, 17, device=device).T
         torch._dynamo.mark_dynamic(x, 1)
         torch._dynamo.mark_dynamic(y, 1)
         actual = torch.compile(fn, fullgraph=True)(x, y)
