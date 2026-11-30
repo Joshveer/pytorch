@@ -1555,19 +1555,16 @@ def same_meta(node1: torch.fx.Node, node2: torch.fx.Node):
     )
 
 
-def _constant_iota_where_branch(match: Match) -> bool:
-    iota = match.kwargs["iota"]
-    threshold = match.kwargs["threshold"]
-    output = match.output_node()
+def _bounded_zero_based_mps_iota(iota, threshold) -> torch.Tensor | None:
     if not (
         isinstance(iota, fx.Node)
         and iota.op == "call_function"
         and iota.target is prims.iota.default
     ):
-        return False
+        return None
     start, step = iota.kwargs.get("start"), iota.kwargs.get("step")
     if not (type(start) is int and start == 0 and type(step) is int and step == 1):
-        return False
+        return None
     if isinstance(threshold, fx.Node):
         threshold = threshold.meta.get("val")
     value = iota.meta.get("val")
@@ -1579,7 +1576,17 @@ def _constant_iota_where_branch(match: Match) -> bool:
         and isinstance(threshold, (int, torch.SymInt))
         and statically_known_true(value.size(0) <= threshold)
     ):
+        return None
+    return value
+
+
+def _constant_iota_where_branch(match: Match) -> bool:
+    if (
+        _bounded_zero_based_mps_iota(match.kwargs["iota"], match.kwargs["threshold"])
+        is None
+    ):
         return False
+    output = match.output_node()
     condition = cast(fx.Node, output.args[0])
     selected = output.args[1 if condition.target is aten.lt.Scalar else 2]
     return isinstance(selected, fx.Node) and same_meta(output, selected)
@@ -1610,6 +1617,56 @@ def select_from_constant_iota_where(match, iota, threshold, true_value, false_va
     replacement.meta.update(output.meta)
     output.replace_all_uses_with(replacement)
     match.erase_nodes()
+
+
+def _masked_scatter_replaces_the_entire_tensor(match: Match) -> bool:
+    ramp = _bounded_zero_based_mps_iota(match.kwargs["ramp"], match.kwargs["bound"])
+    if ramp is None:
+        return False
+    base = match.kwargs["base"].meta.get("val")
+    src = match.kwargs["src"].meta.get("val")
+    (expand,) = filter_nodes(match.nodes, aten.expand.default)
+    mask = expand.meta.get("val")
+    if not (
+        isinstance(base, torch.Tensor)
+        and isinstance(src, torch.Tensor)
+        and isinstance(mask, torch.Tensor)
+        and base.ndim == src.ndim == mask.ndim == 2
+        and base.dtype == src.dtype == torch.float32
+        and base.device == src.device == mask.device == ramp.device
+    ):
+        return False
+    width = base.size(1)
+    return (
+        statically_known_true(sym_eq(src.shape, base.shape))
+        and statically_known_true(sym_eq(mask.shape, base.shape))
+        and statically_known_true(sym_eq(ramp.size(0), width))
+        and statically_known_true(sym_eq(base.stride(), (width, 1)))
+        and statically_known_true(sym_eq(src.stride(), (width, 1)))
+    )
+
+
+@register_lowering_pattern(
+    CallFunction(
+        aten.masked_scatter.default,
+        KeywordArg("base"),
+        CallFunction(
+            aten.expand.default,
+            CallFunction(
+                aten.unsqueeze.default,
+                CallFunction(aten.lt.Scalar, KeywordArg("ramp"), KeywordArg("bound")),
+                0,
+            ),
+            Ignored(),
+        ),
+        KeywordArg("src"),
+        _users=MULTIPLE,
+    ),
+    extra_check=_masked_scatter_replaces_the_entire_tensor,
+    pass_number=2,
+)
+def lower_complete_masked_scatter(match, base, ramp, bound, src):
+    return L[aten.clone.default](src)
 
 
 noop_registry: dict[Any, Any] = {}

@@ -1321,6 +1321,86 @@ class TestConstantIotaMaskFusion(TestCase):
             compiled(x, y, marker[:8])
 
 
+class TestCompleteMaskedScatterFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("partial", [False, True])
+    @parametrize("training", [False, True])
+    @config.patch(force_disable_caches=True)
+    def test_coverage_and_gradients(self, device, partial, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal kernel-count regression")
+
+        def fn(x, base, ref):
+            src = x.sum(-1)
+            torch._check(base.size(0) == src.size(0))
+            torch._check(base.size(1) == src.size(1))
+            width, cap = src.size(1), ref.size(0)
+            if not partial:
+                torch._check(width <= cap)
+                torch._check(width <= 128)
+            mask = (torch.arange(width, device=x.device) < cap).unsqueeze(0)
+            return base.masked_scatter(mask.expand_as(base), src).sin()
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        for rows, cols, depth, cap in ((17, 31, 24, 47), (23, 37, 32, 53)):
+            x = torch.randn(rows, cols, depth, device=device, requires_grad=training)
+            base = torch.randn(rows, cols, device=device, requires_grad=training)
+            ref = torch.empty(cols - 5 if partial else cap, device=device)
+            for tensor in (x, base, ref):
+                for dim in range(tensor.ndim):
+                    torch._dynamo.mark_dynamic(tensor, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x, base, ref)
+                self.assertEqual(
+                    sum(code.count("= async_compile.metal(") for code in codes),
+                    4 if training else (3 if partial else 1),
+                )
+            else:
+                actual = compiled(x, base, ref)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(x, base, ref)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            if training:
+                weight = torch.randn_like(expected)
+                gradients = torch.autograd.grad(actual, (x, base), weight)
+                self.assertEqual(
+                    gradients,
+                    torch.autograd.grad(expected, (x, base), weight),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+                if not partial:
+                    self.assertEqual(gradients[1], torch.zeros_like(base))
+
+    @config.patch(force_disable_caches=True)
+    def test_preserves_fresh_storage_and_invalid_source(self, device):
+        def fn(src, base, ref):
+            torch._check(base.size(1) <= ref.size(0))
+            cols = torch.arange(base.size(1), device=base.device)
+            mask = (cols < ref.size(0)).unsqueeze(0).expand_as(base)
+            return base.masked_scatter(mask, src)
+
+        storage = torch.randn(9, 11, device=device)
+        storage[1, 0] = -0.0
+        src, base = storage[1:8], storage[2:9]
+        ref = torch.empty(19, device=device)
+        for tensor in (src, base, ref):
+            for dim in range(tensor.ndim):
+                torch._dynamo.mark_dynamic(tensor, dim)
+        compiled = torch.compile(fn, fullgraph=True)
+        actual, expected = compiled(src, base, ref), fn(src, base, ref)
+        self.assertEqual(actual, expected)
+        self.assertTrue(actual[0, 0].signbit().item())
+        self.assertEqual(actual.stride(), expected.stride())
+        self.assertFalse(torch._C._is_alias_of(actual, src))
+        self.assertFalse(torch._C._is_alias_of(actual, base))
+        for run in (fn, compiled):
+            with self.assertRaises(RuntimeError):
+                run(src[:-1], base, ref)
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -1783,6 +1863,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestConstantIotaMaskFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestCompleteMaskedScatterFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,
