@@ -1172,6 +1172,78 @@ class TestFullIntegerTopkSumFusion(TestCase):
                 compiled(x, ref[: ref.size(0) // 2])
 
 
+class TestPixelRoundTripFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("kind", ["matching", "different", "reverse"])
+    @parametrize("training", [False, True])
+    @config.patch(force_disable_caches=True)
+    def test_round_trip_epilogue(self, device, kind, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal kernel-count regression")
+
+        def fn(x):
+            row = x.sum(-1)
+            if kind == "matching":
+                torch._check(x.size(1) >= 8)
+                torch._check(x.size(1) % 4 == 0)
+                return torch.pixel_unshuffle(torch.pixel_shuffle(row, 2), 2).sin()
+            factor = 4 if kind == "different" else 2
+            return torch.pixel_shuffle(torch.pixel_unshuffle(row, 2), factor).sin()
+
+        expected_kernels = (
+            (2 if training else 1) if kind == "matching" else (5 if training else 2)
+        )
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        for shape in ((3, 12, 14, 16, 19), (5, 20, 18, 22, 23)):
+            x = torch.randn(shape, device=device, requires_grad=training)
+            for dim in range(x.ndim):
+                torch._dynamo.mark_dynamic(x, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x)
+                self.assertEqual(
+                    sum(code.count("= async_compile.metal(") for code in codes),
+                    expected_kernels,
+                )
+            else:
+                actual = compiled(x)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(x)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            self.assertEqual(actual.stride(), expected.stride())
+            if training:
+                weight = torch.randn_like(expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, x, weight),
+                    torch.autograd.grad(expected, x, weight),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+
+    @parametrize("mutate", [False, True])
+    @config.patch(force_disable_caches=True)
+    def test_independent_storage_and_snapshot(self, device, mutate):
+        def fn(x):
+            torch._check(x.size(1) >= 8)
+            torch._check(x.size(1) % 4 == 0)
+            row = x.sum(-1)
+            shuffled = torch.pixel_shuffle(row, 2)
+            if mutate:
+                row.add_(1)
+            return row, torch.pixel_unshuffle(shuffled, 2)
+
+        x = torch.randn(3, 12, 14, 16, 19, device=device)
+        torch._dynamo.mark_dynamic(x, 1)
+        compiled = torch.compile(fn, fullgraph=True)
+        actual, expected = compiled(x), fn(x)
+        self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+        self.assertEqual(actual[1].stride(), expected[1].stride())
+        self.assertFalse(torch._C._is_alias_of(*actual))
+        with self.assertRaises(RuntimeError):
+            compiled(torch.randn(3, 13, 14, 16, 19, device=device))
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -1622,6 +1694,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestFullIntegerTopkSumFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestPixelRoundTripFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,

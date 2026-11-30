@@ -406,6 +406,72 @@ def fold_integer_scan_difference(graph):
             graph.erase_node(leading)
 
 
+def fold_pixel_round_trips(graph: torch.fx.Graph) -> None:
+    inverse = {
+        torch.pixel_shuffle: torch.pixel_unshuffle,
+        torch.pixel_unshuffle: torch.pixel_shuffle,
+    }
+    for outer in list(graph.nodes):
+        if (
+            outer.op != "call_function"
+            or outer.target not in inverse
+            or len(outer.args) != 2
+            or outer.kwargs
+        ):
+            continue
+        inner, factor = outer.args
+        if (
+            type(factor) is not int
+            or factor <= 1
+            or not isinstance(inner, torch.fx.Node)
+            or inner.op != "call_function"
+            or inner.target is not inverse[outer.target]
+            or len(inner.args) != 2
+            or inner.kwargs
+            or type(inner.args[1]) is not int
+            or inner.args[1] != factor
+            or len(inner.users) != 1
+            or inner.next is not outer
+        ):
+            continue
+        source = inner.args[0]
+        if not isinstance(source, torch.fx.Node):
+            continue
+        a = source.meta.get("example_value")
+        b = outer.meta.get("example_value")
+        if (
+            not isinstance(a, torch.Tensor)
+            or not isinstance(b, torch.Tensor)
+            or a.ndim != 4
+        ):
+            continue
+        if a.device.type != "mps" or a.dtype != b.dtype or b.ndim != 4:
+            continue
+        _, c, h, w = a.shape
+        if inner.target is torch.pixel_shuffle:
+            group = factor * factor
+            # Avoid singleton and empty shuffled channels. Their layout paths
+            # are specialized separately during decomposition.
+            valid_tiles = (c % group == 0, c >= 2 * group)
+        else:
+            valid_tiles = (h % factor == 0, w % factor == 0)
+        # The original operations checked these divisibility facts during tracing.
+        if not all(statically_known_true(fact) for fact in valid_tiles):
+            continue
+        if not statically_known_true(sym_eq(a.shape, b.shape)):
+            continue
+        if not statically_known_true(sym_eq(b.stride(), (c * h * w, h * w, w, 1))):
+            continue
+        with graph.inserting_before(outer):
+            copied = graph.call_function(
+                torch.clone, (source,), {"memory_format": torch.contiguous_format}
+            )
+            copied.meta.update(outer.meta)
+        outer.replace_all_uses_with(copied)
+        graph.erase_node(outer)
+        graph.erase_node(inner)
+
+
 def pre_grad_passes(
     gm: torch.fx.GraphModule,
     example_inputs: Sequence[object] = (),
@@ -495,6 +561,9 @@ def pre_grad_passes(
     if config.pattern_matcher and not config.is_predispatch:
         GraphTransformObserver(gm, "fold_integer_scan_difference").apply_graph_pass(
             fold_integer_scan_difference
+        )
+        GraphTransformObserver(gm, "fold_pixel_round_trips").apply_graph_pass(
+            fold_pixel_round_trips
         )
 
     for pre_grad_custom_pass in get_custom_graph_passes(config.pre_grad_custom_pass):
