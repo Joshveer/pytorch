@@ -941,6 +941,92 @@ class TestLastIntegerScanFusion(TestCase):
             compiled(torch.empty(7, 11, 0, dtype=torch.int32, device=device))
 
 
+class TestBroadcastCummaxFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("kind", ["tail", "tail_pair", "varying"])
+    @parametrize("training", [False, True])
+    @config.patch(force_disable_caches=True)
+    def test_dynamic_broadcast_scan(self, device, kind, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal kernel-count regression")
+
+        def fn(x, shape):
+            row = x.sum(-1).unsqueeze(-1)
+            scan_input = (
+                row + shape if kind == "varying" else row.expand(-1, -1, shape.size(0))
+            )
+            values, indices = scan_input.cummax(-1)
+            tail = values.select(-1, -1).sin()
+            return (tail,) if kind == "tail" else (tail, indices.select(-1, -1))
+
+        expected_kernels = (
+            5 + int(kind == "varying")
+            if training
+            else {"tail": 1, "tail_pair": 2, "varying": 3}[kind]
+        )
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        for rows, cols, width, repeat in ((17, 31, 24, 13), (23, 37, 32, 19)):
+            x = torch.randn(rows, cols, width, device=device, requires_grad=training)
+            shape = torch.randn(repeat, device=device)
+            for tensor in (x, shape):
+                for dim in range(tensor.ndim):
+                    torch._dynamo.mark_dynamic(tensor, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x, shape)
+                self.assertEqual(
+                    sum(code.count("= async_compile.metal(") for code in codes),
+                    expected_kernels,
+                )
+            else:
+                actual = compiled(x, shape)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(x, shape)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            if training:
+                weights = torch.randn_like(expected[0])
+                self.assertEqual(
+                    torch.autograd.grad(actual[0], x, weights),
+                    torch.autograd.grad(expected[0], x, weights),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+
+    @parametrize("axis", [-1, 2])
+    @config.patch(force_disable_caches=True)
+    def test_full_prefix_values_and_tie_indices(self, device, axis):
+        def fn(x, ref):
+            expanded = x[:, 1:].unsqueeze(-1).expand(-1, -1, ref.size(0))
+            return expanded.cummax(axis)
+
+        x = (
+            torch.tensor(
+                [1.0, -0.0, 0.0, float("nan"), float("inf"), float("-inf"), 1e38],
+                device=device,
+            )
+            .unsqueeze(-1)
+            .repeat(1, 5)
+            .T
+        )
+        compiled = torch.compile(fn, fullgraph=True)
+        for repeat in (13, 19, 1, 0):
+            ref = torch.empty(repeat, device=device)
+            if repeat > 1:
+                torch._dynamo.mark_dynamic(ref, 0)
+            actual, expected = compiled(x, ref), fn(x, ref)
+            self.assertEqual(actual, expected, equal_nan=True)
+            values, indices = actual
+            self.assertEqual(values[:, :2].signbit(), expected[0][:, :2].signbit())
+            self.assertEqual(values.stride(), expected[0].stride())
+            self.assertEqual(indices.stride(), expected[1].stride())
+            self.assertEqual(
+                indices, torch.arange(repeat, device=device).expand_as(indices)
+            )
+            self.assertFalse(torch._C._is_alias_of(values, x))
+            self.assertFalse(torch._C._is_alias_of(values, indices))
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -1373,6 +1459,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestLastIntegerScanFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestBroadcastCummaxFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,

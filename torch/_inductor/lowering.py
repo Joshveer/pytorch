@@ -8479,10 +8479,31 @@ def logcumsumexp(x, dim):
 
 @register_lowering(aten.cummax, type_promotion_kind=None)
 def cummax(x, axis=None):
-    if len(x.get_size()) == 0:
+    size = x.get_size()
+    if len(size) == 0:
         if axis not in [0, -1]:
             raise AssertionError("expected: axis in [0, -1]")
         return clone(x), empty_like(x, dtype=torch.int64)
+
+    if (
+        axis in (-1, len(size) - 1)
+        and x.get_dtype() == torch.float32
+        and ir.get_device_type(x) == "mps"
+        and isinstance(x, TensorBox)
+        and isinstance(x.data, ir.ReinterpretView)
+        and x.data.get_stride()[-1] == 0
+        and V.graph.sizevars.statically_known_gt(size[-1], 0)
+    ):
+        # Every prefix consists of the same value. Cummax breaks ties
+        # toward the newest element, so its index is the lane itself.
+        values = clone(x)
+        indices = Pointwise.create(
+            device=x.get_device(),
+            dtype=torch.int64,
+            inner_fn=lambda index: ops.index_expr(index[-1], torch.int64),
+            ranges=size,
+        )
+        return values, indices
 
     dtype = x.get_dtype()
     combine_fn = ir.get_reduction_combine_fn(
