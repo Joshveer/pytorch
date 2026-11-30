@@ -2109,6 +2109,77 @@ class TestUnitContractionIntegerMatmul(TestCase):
         self.assertFalse(torch._C._is_alias_of(*actual))
 
 
+class TestSameSizeNearestFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("kind", ["bounded", "unbounded", "downsample"])
+    @parametrize("training", [False, True])
+    @config.patch(force_disable_caches=True)
+    def test_resized_copy_and_reduction(self, device, kind, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal nearest-resize regression")
+
+        def fn(x, marker):
+            source = x.sum(-1)
+            if kind != "unbounded":
+                torch._check(source.size(-1) <= 2048)
+            if kind != "downsample":
+                torch._check(source.size(-1) == marker.size(0))
+            result = F.interpolate(source, size=marker.shape, mode="nearest")
+            return source, result
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        for shape in ((2, 3, 10, 32), (3, 5, 14, 24)):
+            x = torch.randn(shape, device=device, requires_grad=training)
+            marker = torch.empty(
+                shape[2] - 2 if kind == "downsample" else shape[2], device=device
+            )
+            for tensor in (x, marker):
+                for dim in range(tensor.ndim):
+                    torch._dynamo.mark_dynamic(tensor, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x, marker)
+                kernels = sum(code.count("= async_compile.metal(") for code in codes)
+                if kind == "bounded":
+                    self.assertEqual(kernels, 1 + int(training))
+                elif not training:
+                    self.assertEqual(kernels, 2)
+            else:
+                actual = compiled(x, marker)
+            if kind == "bounded":
+                self.assertEqual(counter.frame_count, 1)
+            expected = fn(x, marker)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            self.assertEqual(actual[1].stride(), expected[1].stride())
+            self.assertFalse(torch._C._is_alias_of(*actual))
+            if training:
+                weights = tuple(torch.randn_like(out) for out in expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, x, weights),
+                    torch.autograd.grad(expected, x, weights),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+
+    @config.patch(force_disable_caches=True)
+    def test_offset_input_and_invalid_extent(self, device):
+        def fn(x):
+            torch._check(x.size(-1) <= 2048)
+            return F.interpolate(x, size=x.shape[-1:], mode="nearest")
+
+        x = torch.randn(2, 5, 42, device=device)[:, 1:, 1::2]
+        torch._dynamo.mark_dynamic(x, 2)
+        compiled = torch.compile(fn, fullgraph=True)
+        actual, expected = compiled(x), fn(x)
+        self.assertEqual(actual, expected)
+        self.assertEqual(actual.stride(), expected.stride())
+        self.assertFalse(torch._C._is_alias_of(actual, x))
+        for evaluate in (fn, compiled):
+            with self.assertRaises(RuntimeError):
+                evaluate(x[..., :0])
+
+
 class TestUnfoldWindowFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -2704,6 +2775,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestUnitContractionIntegerMatmul,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestSameSizeNearestFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,

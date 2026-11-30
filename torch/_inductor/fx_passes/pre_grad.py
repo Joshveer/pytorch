@@ -472,6 +472,60 @@ def fold_pixel_round_trips(graph: torch.fx.Graph) -> None:
         graph.erase_node(inner)
 
 
+def fold_same_size_nearest(graph: torch.fx.Graph) -> None:
+    for node in graph.find_nodes(
+        op="call_function", target=torch.nn.functional.interpolate
+    ):
+        if (
+            len(node.args) != 1
+            or len(node.kwargs) != 2
+            or "size" not in node.kwargs
+            or node.kwargs.get("mode") != "nearest"
+        ):
+            continue
+        source = node.args[0]
+        if not isinstance(source, torch.fx.Node):
+            continue
+        x = source.meta.get("example_value")
+        y = node.meta.get("example_value")
+        if not (
+            isinstance(x, torch.Tensor)
+            and isinstance(y, torch.Tensor)
+            and x.device == y.device
+            and x.device.type == "mps"
+            and x.ndim == y.ndim == 3
+            and x.dtype == y.dtype == torch.float32
+        ):
+            continue
+        channels, width = x.shape[-2:]
+        size = node.kwargs["size"]
+        if isinstance(size, torch.fx.Node):
+            size = size.meta.get("example_value")
+        if not isinstance(size, (tuple, list)) or len(size) != 1:
+            continue
+        requested = size[0]
+        if isinstance(requested, torch.fx.Node):
+            requested = requested.meta.get("example_value")
+        # Nearest uses float32 coordinates even when the input and output agree.
+        if not (
+            isinstance(requested, (int, torch.SymInt))
+            and statically_known_true(sym_eq(requested, width))
+            and statically_known_true(channels > 0)
+            and statically_known_true(width > 0)
+            and statically_known_true(width <= 2**24)
+            and statically_known_true(sym_eq(x.shape, y.shape))
+            and statically_known_true(sym_eq(y.stride(), (channels * width, width, 1)))
+        ):
+            continue
+        with graph.inserting_before(node):
+            result = graph.call_function(
+                torch.clone, (source,), {"memory_format": torch.contiguous_format}
+            )
+            result.meta.update(node.meta)
+        node.replace_all_uses_with(result)
+        graph.erase_node(node)
+
+
 def pre_grad_passes(
     gm: torch.fx.GraphModule,
     example_inputs: Sequence[object] = (),
@@ -564,6 +618,9 @@ def pre_grad_passes(
         )
         GraphTransformObserver(gm, "fold_pixel_round_trips").apply_graph_pass(
             fold_pixel_round_trips
+        )
+        GraphTransformObserver(gm, "fold_same_size_nearest").apply_graph_pass(
+            fold_same_size_nearest
         )
 
     for pre_grad_custom_pass in get_custom_graph_passes(config.pre_grad_custom_pass):
