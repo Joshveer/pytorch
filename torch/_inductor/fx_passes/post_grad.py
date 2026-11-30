@@ -1974,6 +1974,63 @@ def lower_singleton_embedding_bags(match, weight, indices, offsets):
     )
 
 
+def _integer_mm_right_eye_covers_source(match: Match) -> bool:
+    source = match.kwargs["source"]
+    x = source.meta.get("val")
+    output = match.output_node()
+    if not (
+        isinstance(x, torch.Tensor)
+        and x.ndim == 2
+        and x.device.type == "mps"
+        and x.dtype == torch.int32
+        and same_meta(source, output)
+    ):
+        return False
+    rows, width = x.shape
+    # Native Metal matmul places tiled dimensions in 32-bit kernel arguments.
+    max_dim = torch.iinfo(torch.int32).max
+    if not (
+        statically_known_true(width >= 2)
+        and statically_known_true(rows <= max_dim)
+        and statically_known_true(width <= max_dim)
+    ):
+        return False
+    for key in ("row_ramp", "column_ramp"):
+        ramp = _zero_based_mps_iota(match.kwargs[key])
+        if not (
+            ramp is not None
+            and ramp.device == x.device
+            and statically_known_true(sym_eq(ramp.size(0), width))
+        ):
+            return False
+    return True
+
+
+@register_graph_pattern(
+    CallFunction(
+        aten.mm.default,
+        KeywordArg("source"),
+        CallFunction(
+            prims.convert_element_type.default,
+            CallFunction(
+                aten.eq.Tensor,
+                CallFunction(aten.unsqueeze.default, KeywordArg("row_ramp"), -1),
+                KeywordArg("column_ramp"),
+            ),
+            torch.int32,
+        ),
+    ),
+    extra_check=_integer_mm_right_eye_covers_source,
+    pass_dict=pass_patterns[0],  # pyrefly: ignore [bad-argument-type]
+)
+def replace_integer_mm_with_right_eye(match, source, row_ramp, column_ramp):
+    output = match.output_node()
+    replacement = match.graph.call_function(aten.clone.default, (source,))
+    replacement.meta.update(output.meta)
+    output.replace_all_uses_with(replacement)
+    match.erase_nodes()
+
+
 noop_registry: dict[Any, Any] = {}
 
 

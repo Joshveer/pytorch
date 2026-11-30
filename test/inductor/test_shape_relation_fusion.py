@@ -1923,6 +1923,101 @@ class TestSingletonEmbeddingBagFusion(TestCase):
         self.assertFalse(_embedding_bag_has_one_row_per_bag(match))
 
 
+class TestIntegerIdentityMatmulFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("kind", ["square", "rectangular", "flipped", "float"])
+    @config.patch(force_disable_caches=True)
+    def test_identity_epilogue(self, device, kind):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal integer matrix multiplication")
+
+        def fn(x, ref):
+            rows, width = x.shape
+            torch._check(rows <= 4096)
+            torch._check(width <= 4096)
+            extent = ref.size(0) * (1 if kind == "rectangular" else 2)
+            if kind != "rectangular":
+                torch._check(extent == width)
+            eye = torch.eye(width, extent, dtype=x.dtype, device=x.device)
+            if kind == "flipped":
+                eye = eye.flip(0)
+            if kind == "float":
+                return torch.mm(x.cos(), eye).sin()
+            return torch.mm(x.bitwise_xor(17), eye).bitwise_xor(31)
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True, dynamic=True)
+        for rows, width in ((7, 34), (9, 46)):
+            if kind == "float":
+                x = torch.randn(rows, width, device=device, requires_grad=True)
+            else:
+                x = torch.randint(
+                    -(2**31), 2**31, (rows, width), dtype=torch.int32, device=device
+                )
+                x[0].fill_(torch.iinfo(torch.int32).min)
+                x[1].fill_(torch.iinfo(torch.int32).max)
+            ref = torch.empty(width // 2, device=device)
+            for tensor in (x, ref):
+                for dim in range(tensor.ndim):
+                    torch._dynamo.maybe_mark_dynamic(tensor, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x, ref)
+                mm_calls = sum(
+                    code.count("torch.ops.aten.mm.default(")
+                    + code.count("extern_kernels.mm(")
+                    for code in codes
+                )
+                if kind == "float":
+                    self.assertGreater(mm_calls, 0)
+                else:
+                    self.assertEqual(mm_calls, int(kind != "square"))
+                    self.assertEqual(
+                        sum(code.count("= async_compile.metal(") for code in codes),
+                        1 if kind == "square" else 3,
+                    )
+            else:
+                actual = compiled(x, ref)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(x, ref)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            self.assertEqual(actual.stride(), expected.stride())
+            if kind == "float":
+                weight = torch.randn_like(expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, x, weight),
+                    torch.autograd.grad(expected, x, weight),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+        if kind == "square":
+            with self.assertRaises(RuntimeError):
+                compiled(x, ref[:-1])
+
+    @parametrize("kind", ["contiguous", "transposed", "singleton"])
+    @config.patch(force_disable_caches=True)
+    def test_fresh_matmul_result(self, device, kind):
+        def fn(x):
+            rows, width = x.shape
+            torch._check(rows <= 4096)
+            torch._check(width <= 4096)
+            return x, torch.mm(x, torch.eye(width, dtype=x.dtype, device=x.device))
+
+        width = 1 if kind == "singleton" else 17
+        x = torch.arange(7 * width, dtype=torch.int32, device=device)
+        x = x.reshape(width, 7).T if kind == "transposed" else x.reshape(7, width)
+        for dim in range(x.ndim):
+            torch._dynamo.maybe_mark_dynamic(x, dim)
+        actual = torch.compile(fn, fullgraph=True, dynamic=True)(x)
+        expected = fn(x)
+        self.assertEqual(actual, expected)
+        self.assertEqual(actual[1].stride(), expected[1].stride())
+        self.assertFalse(torch._C._is_alias_of(*actual))
+        want = expected[1].clone()
+        actual[0].fill_(-7)
+        self.assertEqual(actual[1], want)
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -2427,6 +2522,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestSingletonEmbeddingBagFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestIntegerIdentityMatmulFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,
