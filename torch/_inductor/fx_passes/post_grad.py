@@ -1857,6 +1857,43 @@ def lower_identity_range_search(match, boundary, values):
     return L[prims.convert_element_type.default](values, torch.int64)
 
 
+def _known_sorted_integer_ramp(match: Match) -> bool:
+    users = match.output_node().users
+    if len(users) != 1:
+        return False
+    selected = next(iter(users))
+    if (
+        selected.op != "call_function"
+        or selected.target is not operator.getitem
+        or type(selected.args[1]) is not int
+        or selected.args[1] not in (0, 1)
+    ):
+        return False
+    ramp = _zero_based_mps_iota(match.kwargs["ramp"], torch.int32)
+    value = selected.meta.get("val")
+    return (
+        ramp is not None
+        and isinstance(value, torch.Tensor)
+        and value.device == ramp.device
+        and value.dtype == (torch.int32 if selected.args[1] == 0 else torch.int64)
+        and statically_known_true(ramp.size(0) <= torch.iinfo(torch.int32).max)
+        and statically_known_true(sym_eq(value.shape, ramp.shape))
+        and statically_known_true(sym_eq(value.stride(), (1,)))
+    )
+
+
+@register_lowering_pattern(
+    CallFunction(aten.sort.default, KeywordArg("ramp"), _users=MULTIPLE),
+    extra_check=_known_sorted_integer_ramp,
+    pass_number=2,
+)
+def lower_ascending_integer_ramp_sort(match, ramp):
+    return (
+        L[aten.clone.default](ramp),
+        L[prims.convert_element_type.default](ramp, torch.int64),
+    )
+
+
 noop_registry: dict[Any, Any] = {}
 
 

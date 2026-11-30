@@ -1695,6 +1695,84 @@ class TestCoveredRangeSearchFusion(TestCase):
                 compiled(x, ref[:17])
 
 
+class TestKnownSortedRampFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("kind", ["values", "indices", "descending", "modulo"])
+    @parametrize("training", [False, True])
+    @config.patch(force_disable_caches=True)
+    def test_single_projection(self, device, kind, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal kernel-count regression")
+
+        def fn(x):
+            width = x.size(1)
+            torch._check(width <= 128)
+            ramp = torch.arange(width, dtype=torch.int32, device=x.device)
+            if kind == "modulo":
+                ramp = ramp % 7
+            pair = (
+                torch.sort(ramp, descending=True)
+                if kind == "descending"
+                else torch.sort(ramp)
+            )
+            value = pair.indices if kind == "indices" else pair.values
+            return (x.sum(-1) + value).sin()
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        for shape in ((17, 31, 24), (23, 37, 32)):
+            x = torch.randn(shape, device=device, requires_grad=training)
+            for dim in range(x.ndim):
+                torch._dynamo.mark_dynamic(x, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x)
+                self.assertEqual(
+                    sum(code.count("= async_compile.metal(") for code in codes),
+                    1 + int(training) + int(kind in ("descending", "modulo")),
+                )
+            else:
+                actual = compiled(x)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(x)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            if training:
+                weights = torch.randn_like(expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, x, weights),
+                    torch.autograd.grad(expected, x, weights),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+
+    @parametrize("both", [False, True])
+    @config.patch(force_disable_caches=True)
+    def test_returned_values_do_not_alias_ramp(self, device, both):
+        def fn(x):
+            width = x.size(0)
+            torch._check(width <= 128)
+            ramp = torch.arange(width, dtype=torch.int32, device=x.device)
+            sorted_ = torch.sort(ramp)
+            return (
+                (ramp, sorted_.values, sorted_.indices)
+                if both
+                else (ramp, sorted_.values)
+            )
+
+        compiled = torch.compile(fn, fullgraph=True)
+        for width in (31, 1, 0):
+            x = torch.empty(width, device=device)
+            if width > 1:
+                torch._dynamo.mark_dynamic(x, 0)
+            actual, expected = compiled(x), fn(x)
+            self.assertEqual(actual, expected)
+            for out, eager_out in zip(actual, expected, strict=True):
+                self.assertEqual(out.stride(), eager_out.stride())
+            self.assertFalse(torch._C._is_alias_of(actual[0], actual[1]))
+            actual[0].fill_(-7)
+            self.assertEqual(actual[1], expected[1])
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -2187,6 +2265,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestCoveredRangeSearchFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestKnownSortedRampFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,
