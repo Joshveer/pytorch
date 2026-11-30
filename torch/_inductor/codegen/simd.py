@@ -862,10 +862,20 @@ class SIMDKernel(Kernel[CSEVariableType], Generic[CSEVariableType]):
 
         def add_range(i: int, expr: sympy.Expr) -> int:
             expr = sv.simplify(expr)
-            if not sv.statically_known_multiple_of(remaining[i], expr):
-                raise CantSplit(remaining[i], expr)
-            # guard on the last item out
-            remaining[i] = FloorDiv(remaining[i], expr)
+            if (
+                isinstance(expr, FloorDiv)
+                and isinstance(window := expr.args[1], sympy.Integer)
+                and window > 0
+                and sv.statically_known_gt(expr, 0)
+                and sv.statically_known_equals(remaining[i], expr * window)
+            ):
+                # The range is exactly a whole number of windows. Retain the
+                # known second factor instead of creating a nested floor divide.
+                remaining[i] = window
+            else:
+                if not sv.statically_known_multiple_of(remaining[i], expr):
+                    raise CantSplit(remaining[i], expr)
+                remaining[i] = FloorDiv(remaining[i], expr)
             new_ranges[i].append(expr)
             return next(var_count)
 

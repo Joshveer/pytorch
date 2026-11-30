@@ -2137,6 +2137,56 @@ class TestUnfoldWindowFusion(TestCase):
             rtol=2e-4,
         )
 
+    @parametrize("kind", ["complete", "restored", "truncated", "overlap"])
+    @parametrize("training", [False, True])
+    @config.patch(force_disable_caches=True, assert_indirect_indexing=True)
+    def test_window_split_from_existing_divisibility(self, device, kind, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal window kernel counts")
+
+        def fn(x, template):
+            width = template.size(0)
+            if kind in ("complete", "restored"):
+                torch._check(x.size(-1) % width == 0)
+            step = width - 1 if kind == "overlap" else width
+            view = x.softmax(-1).unfold(-1, width, step)
+            if kind in ("restored", "truncated"):
+                view = view.flatten(-2)
+            return view.sin()
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        template = torch.empty(8, device=device)
+        for rows, width in ((17, 96), (23, 128)):
+            x = torch.randn(
+                rows,
+                width + int(kind == "truncated"),
+                device=device,
+                requires_grad=training,
+            )
+            for dim in range(x.ndim):
+                torch._dynamo.mark_dynamic(x, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x, template)
+                self.assertEqual(
+                    sum(code.count("= async_compile.metal(") for code in codes),
+                    (1 if kind in ("complete", "restored") else 2) + 3 * int(training),
+                )
+            else:
+                actual = compiled(x, template)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(x, template)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            self.assertEqual(actual.stride(), expected.stride())
+            if training:
+                weight = torch.randn_like(expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, x, weight),
+                    torch.autograd.grad(expected, x, weight),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+
 
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
