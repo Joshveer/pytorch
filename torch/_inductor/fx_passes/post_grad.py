@@ -2095,6 +2095,108 @@ def lower_single_term_integer_mm(match, left, right):
     )
 
 
+def _complete_rows_for_nested_amax(match):
+    x = match.kwargs["input_"].meta.get("val")
+    if not (
+        isinstance(x, torch.Tensor)
+        and x.ndim == 3
+        and x.dtype == torch.int32
+        and x.device.type == "mps"
+    ):
+        return False
+    (view,) = [
+        node
+        for node in filter_nodes(match.nodes, aten.reshape.default)
+        if cast(fx.Node, node.args[0]).target is aten.amax.default
+    ]
+    flat = view.meta.get("val")
+    if not isinstance(flat, torch.Tensor) or flat.ndim != 1:
+        return False
+    output = match.output_node()
+    shaped = output.args[0].meta.get("val")
+    if not isinstance(shaped, torch.Tensor) or shaped.ndim != 2:
+        return False
+    start = match.kwargs["start"]
+    if not isinstance(start, int) or start < 0:
+        return False
+    # The lowering consumes the explicit requested sizes as loop extents.
+    target = [
+        size.meta.get("val") if isinstance(size, fx.Node) else size
+        for size in match.kwargs["target"]
+    ]
+    if len(target) != 2 or not all(
+        isinstance(size, (int, torch.SymInt)) and statically_known_true(size > 0)
+        for size in target
+    ):
+        return False
+    a, b, width = x.shape
+    # The logical work and the physical source index must both fit.
+    storage_end = x.storage_offset() + sum(
+        (extent - 1) * stride
+        for extent, stride in zip(x.shape, x.stride(), strict=True)
+    )
+    return (
+        statically_known_true(a > 0)
+        and statically_known_true(b > 0)
+        and statically_known_true(width > 0)
+        and statically_known_true(sym_eq(flat.numel(), a * b))
+        and statically_known_true(sym_eq(shaped.numel(), a * b - start))
+        and statically_known_true(shaped.size(-1) > 0)
+        # The larger fused iteration domain must fit the same index width
+        # without a new 32-bit indexing guard.
+        and statically_known_true(
+            shaped.numel() * width <= torch.iinfo(torch.int32).max
+        )
+        and statically_known_true(storage_end <= torch.iinfo(torch.int32).max)
+    )
+
+
+@register_lowering_pattern(
+    CallFunction(
+        aten.amax.default,
+        CallFunction(
+            aten.reshape.default,
+            CallFunction(
+                aten.slice.Tensor,
+                CallFunction(
+                    aten.reshape.default,
+                    CallFunction(aten.amax.default, KeywordArg("input_"), [-1]),
+                    Ignored(),
+                ),
+                0,
+                KeywordArg("start"),
+                2**63 - 1,
+            ),
+            KeywordArg("target"),
+        ),
+        [-1],
+    ),
+    extra_check=_complete_rows_for_nested_amax,
+    pass_number=2,
+)
+def lower_nested_amax_after_flat_slice(match, input_, start, target):
+    from torch.utils._sympy.functions import FloorDiv, ModularIndexing
+
+    _, columns, width = input_.get_size()
+    rows, row_count = target
+    load = input_.make_loader()
+
+    def load_group(index):
+        group, row, lane = index
+        flat_row = group * row_count + row + start
+        return load(
+            (FloorDiv(flat_row, columns), ModularIndexing(flat_row, 1, columns), lane)
+        )
+
+    grouped = ir.Pointwise.create(
+        device=input_.get_device(),
+        dtype=input_.get_dtype(),
+        inner_fn=load_group,
+        ranges=[rows, row_count, width],
+    )
+    return L[aten.amax](grouped, [-1, -2])
+
+
 noop_registry: dict[Any, Any] = {}
 
 

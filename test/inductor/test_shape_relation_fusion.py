@@ -2259,6 +2259,68 @@ class TestUnfoldWindowFusion(TestCase):
                 )
 
 
+class TestNestedIntegerExtremaFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize(
+        "kind",
+        ["exact", "permuted", "shared", "float", "strided", "inferred", "unbounded"],
+    )
+    @config.patch(force_disable_caches=True)
+    def test_row_groups(self, device, kind):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal nested extrema regression")
+
+        def fn(x, target):
+            rows = x.amax(-1)
+            ordered = rows.T if kind == "permuted" else rows
+            shape = (target.size(0), -1) if kind == "inferred" else target.shape
+            out = ordered.flatten()[1:].reshape(shape).amax(-1)
+            return (rows, out) if kind == "shared" else (out,)
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        for source, group in (((6, 11, 32), (5, 13)), ((7, 8, 48), (5, 11))):
+            if kind == "float":
+                x = torch.full(source, -0.0, dtype=torch.float32, device=device)
+                x[0, 1, 0] = 0.0
+            else:
+                width = source[-1] * (2 if kind == "strided" else 1)
+                x = torch.randint(
+                    -(2**31),
+                    2**31,
+                    (*source[:-1], width),
+                    dtype=torch.int32,
+                    device=device,
+                )
+                if kind == "strided":
+                    x = x[..., 1::2]
+                flat = x.reshape(-1, source[-1])
+                flat[1 : group[1] + 1] = torch.iinfo(torch.int32).min
+                flat[-1, -1] = torch.iinfo(torch.int32).max
+            marker = torch.empty(group, device=device)
+            for tensor in (x, marker):
+                for dim in range(tensor.ndim):
+                    bounds = {} if kind == "unbounded" else {"min": 2, "max": 256}
+                    torch._dynamo.mark_dynamic(tensor, dim, **bounds)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x, marker)
+                self.assertEqual(
+                    sum(c.count("= async_compile.metal(") for c in codes),
+                    1 if kind == "exact" else 2,
+                )
+            else:
+                actual = compiled(x, marker)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(x, marker)
+            self.assertEqual(actual, expected)
+            self.assertEqual(actual[-1].stride(), expected[-1].stride())
+            if kind == "float":
+                self.assertEqual(actual[-1].signbit(), expected[-1].signbit())
+            if kind in ("exact", "strided"):
+                self.assertEqual(actual[0][0].item(), torch.iinfo(torch.int32).min)
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -2787,6 +2849,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestUnfoldWindowFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestNestedIntegerExtremaFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,
