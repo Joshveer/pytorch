@@ -1555,6 +1555,63 @@ def same_meta(node1: torch.fx.Node, node2: torch.fx.Node):
     )
 
 
+def _constant_iota_where_branch(match: Match) -> bool:
+    iota = match.kwargs["iota"]
+    threshold = match.kwargs["threshold"]
+    output = match.output_node()
+    if not (
+        isinstance(iota, fx.Node)
+        and iota.op == "call_function"
+        and iota.target is prims.iota.default
+    ):
+        return False
+    start, step = iota.kwargs.get("start"), iota.kwargs.get("step")
+    if not (type(start) is int and start == 0 and type(step) is int and step == 1):
+        return False
+    if isinstance(threshold, fx.Node):
+        threshold = threshold.meta.get("val")
+    value = iota.meta.get("val")
+    if not (
+        isinstance(value, torch.Tensor)
+        and value.device.type == "mps"
+        and value.dtype == torch.int64
+        and value.ndim == 1
+        and isinstance(threshold, (int, torch.SymInt))
+        and statically_known_true(value.size(0) <= threshold)
+    ):
+        return False
+    condition = cast(fx.Node, output.args[0])
+    selected = output.args[1 if condition.target is aten.lt.Scalar else 2]
+    return isinstance(selected, fx.Node) and same_meta(output, selected)
+
+
+@register_graph_pattern(
+    CallFunction(
+        aten.where.self,
+        CallFunction(
+            [aten.lt.Scalar, aten.ge.Scalar],
+            KeywordArg("iota"),
+            KeywordArg("threshold"),
+            _users=MULTIPLE,
+        ),
+        KeywordArg("true_value"),
+        KeywordArg("false_value"),
+    ),
+    extra_check=_constant_iota_where_branch,
+    pass_dict=pass_patterns[0],  # pyrefly: ignore [bad-argument-type]
+)
+def select_from_constant_iota_where(match, iota, threshold, true_value, false_value):
+    output = match.output_node()
+    selected = true_value if output.args[0].target is aten.lt.Scalar else false_value
+    with match.graph.inserting_before(output):
+        # where returns a fresh tensor even if the mask picks the same branch
+        # at every element.
+        replacement = match.graph.call_function(aten.clone.default, (selected,))
+    replacement.meta.update(output.meta)
+    output.replace_all_uses_with(replacement)
+    match.erase_nodes()
+
+
 noop_registry: dict[Any, Any] = {}
 
 

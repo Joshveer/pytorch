@@ -1244,6 +1244,83 @@ class TestPixelRoundTripFusion(TestCase):
             compiled(torch.randn(3, 13, 14, 16, 19, device=device))
 
 
+class TestConstantIotaMaskFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("kind", ["lt", "ge", "partial"])
+    @parametrize("training", [False, True])
+    @config.patch(force_disable_caches=True)
+    def test_shape_proven_branch(self, device, kind, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal kernel-count regression")
+
+        def fn(x, y, marker):
+            width, bound = x.size(1), marker.size(0)
+            if kind != "partial":
+                torch._check(width <= bound)
+            ramp = torch.arange(width, device=x.device)
+            lhs, rhs = x.sum(-1), y.amax(-1)
+            if kind == "ge":
+                return torch.where(ramp >= bound, rhs, lhs).sin()
+            return torch.where(ramp < bound, lhs, rhs).sin()
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True, dynamic=True)
+        for rows, cols, rx, ry in ((7, 11, 31, 17), (9, 13, 27, 19)):
+            x = torch.randn(rows, cols, rx, device=device, requires_grad=training)
+            y = torch.randn(rows, cols, ry, device=device, requires_grad=training)
+            marker = torch.empty(cols + (-3 if kind == "partial" else 5), device=device)
+            for tensor in (x, y, marker):
+                for dim in range(tensor.ndim):
+                    torch._dynamo.maybe_mark_dynamic(tensor, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x, y, marker)
+                self.assertEqual(
+                    sum(code.count("= async_compile.metal(") for code in codes),
+                    4 if training else (2 if kind == "partial" else 1),
+                )
+            else:
+                actual = compiled(x, y, marker)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(x, y, marker)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            if training:
+                weight = torch.randn_like(expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, (x, y), weight),
+                    torch.autograd.grad(expected, (x, y), weight),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+
+    @parametrize("promote", [False, True])
+    @config.patch(force_disable_caches=True)
+    def test_fresh_storage_and_dtype(self, device, promote):
+        def fn(x, y, marker):
+            width, bound = x.size(1), marker.size(0)
+            torch._check(width <= bound)
+            ramp = torch.arange(width, device=x.device)
+            return x, torch.where(ramp < bound, x, y)
+
+        x = (
+            torch.randint(-128, 127, (7, 11), dtype=torch.int32, device=device)
+            if promote
+            else torch.randn(7, 11, device=device)
+        )
+        y = torch.randn(7, 11, device=device)
+        marker = torch.empty(19, device=device)
+        for tensor in (x, y, marker):
+            for dim in range(tensor.ndim):
+                torch._dynamo.maybe_mark_dynamic(tensor, dim)
+        compiled = torch.compile(fn, fullgraph=True, dynamic=True)
+        actual, expected = compiled(x, y, marker), fn(x, y, marker)
+        self.assertEqual(actual, expected)
+        self.assertEqual(actual[1].stride(), expected[1].stride())
+        self.assertFalse(torch._C._is_alias_of(*actual))
+        with self.assertRaises(RuntimeError):
+            compiled(x, y, marker[:8])
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -1700,6 +1777,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestPixelRoundTripFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestConstantIotaMaskFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,
