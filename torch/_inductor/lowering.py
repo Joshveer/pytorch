@@ -7930,6 +7930,46 @@ def var_mean_helper_(x, *, axis, correction, keepdim, return_mean):
 # traced node may pass it positionally; keep it out of the keyword-only section.
 @register_lowering([aten.var, prims.var])
 def var_(x, axis=None, correction=None, *, keepdim=False):
+    if (
+        not config.mtia.disable_welford_reduction
+        and type(correction) is int
+        and correction == 0
+        and x.get_dtype() == torch.float32
+        and ir.get_device_type(x) == "mps"
+        and isinstance(x, TensorBox)
+        and isinstance(x.data, ir.ReinterpretView)
+    ):
+        dims = _validate_reduction_axis(x, axis)
+        if len(dims) == 1:
+            (dim,) = dims
+            length = x.get_size()[dim]
+            if (
+                x.data.get_stride()[dim] == 0
+                and not isinstance(length, sympy.Integer)
+                and V.graph.sizevars.statically_known_gt(length, 1)
+            ):
+                kwargs = _make_reduction_inner(
+                    x,
+                    axis=dims,
+                    keepdims=keepdim,
+                    dtype=None,
+                    override_return_dtype=None,
+                )
+                load = kwargs["inner_fn"]
+
+                def constant_row_variance(index):
+                    value = load(index, [sympy.S.Zero])
+                    nonfinite = ops.or_(ops.isnan(value), ops.isinf(value))
+                    zero = ops.constant(0.0, torch.float32)
+                    nan = ops.constant(float("nan"), torch.float32)
+                    return ops.where(nonfinite, nan, zero)
+
+                return Pointwise.create(
+                    device=x.get_device(),
+                    dtype=torch.float32,
+                    inner_fn=constant_row_variance,
+                    ranges=kwargs["ranges"],
+                )
     return var_mean_helper_(
         x, axis=axis, correction=correction, keepdim=keepdim, return_mean=False
     )

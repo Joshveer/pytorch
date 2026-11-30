@@ -804,6 +804,80 @@ class TestBroadcastSumFusion(TestCase):
             self.assertFalse(torch._C._is_alias_of(actual, x))
 
 
+class TestBroadcastVarianceFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("kind", ["variance", "varying", "var_mean"])
+    @parametrize("training", [False, True])
+    @config.patch(force_disable_caches=True)
+    def test_dynamic_variance(self, device, kind, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal kernel-count regression")
+
+        def fn(x, ref):
+            row = x.sum(-1)
+            if kind == "varying":
+                expanded = row.unsqueeze(-1) + ref
+            else:
+                expanded = row.unsqueeze(-1).expand(-1, -1, ref.size(0))
+            if kind == "var_mean":
+                variance, mean = torch.var_mean(expanded, dim=-1, correction=0)
+                return (row + variance).sin(), mean
+            return ((row + expanded.var(-1, correction=0)).sin(),)
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        for shape, repeat in (((17, 31, 24), 13), ((23, 37, 32), 19)):
+            x = torch.randn(shape, device=device, requires_grad=training)
+            ref = torch.randn(repeat, device=device)
+            for tensor in (x, ref):
+                for dim in range(tensor.ndim):
+                    torch._dynamo.mark_dynamic(tensor, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x, ref)
+                self.assertEqual(
+                    sum(code.count("= async_compile.metal(") for code in codes),
+                    1 + int(training) + int(kind != "variance"),
+                )
+            else:
+                actual = compiled(x, ref)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(x, ref)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            if training:
+                weight = tuple(torch.randn_like(out) for out in expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, x, weight),
+                    torch.autograd.grad(expected, x, weight),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+
+    @parametrize("correction", [0, 1])
+    @config.patch(force_disable_caches=True)
+    def test_offset_leading_axis_special_values(self, device, correction):
+        def fn(x, ref):
+            sliced = x[:, 1:]
+            expanded = sliced.unsqueeze(0).expand(ref.size(0), -1, -1)
+            return expanded.var(0, correction=correction, keepdim=True)
+
+        x = torch.tensor(
+            [1.0, -0.0, 0.0, 1e38, -1e38, float("inf"), float("-inf"), float("nan")],
+            device=device,
+        ).repeat(3, 1)
+        compiled = torch.compile(fn, fullgraph=True)
+        for repeat in (13, 19, 1, 0):
+            ref = torch.empty(repeat, device=device)
+            if repeat > 1:
+                torch._dynamo.mark_dynamic(ref, 0)
+            actual = compiled(x, ref)
+            expected = fn(x, ref)
+            self.assertEqual(actual, expected, atol=0, rtol=0, equal_nan=True)
+            self.assertEqual(actual[..., :4].signbit(), expected[..., :4].signbit())
+            self.assertEqual(actual.stride(), expected.stride())
+            self.assertFalse(torch._C._is_alias_of(actual, x))
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -1224,6 +1298,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestBroadcastSumFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestBroadcastVarianceFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,
