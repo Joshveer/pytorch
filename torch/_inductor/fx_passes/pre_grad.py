@@ -14,6 +14,7 @@ from torch.fx.experimental.optimization import (
     matches_module_pattern,
     replace_node_module,
 )
+from torch.fx.experimental.symbolic_shapes import statically_known_true, sym_eq
 from torch.fx.passes.graph_transform_observer import (
     GraphTransformObserver as GraphTransformObserverBase,
 )
@@ -333,6 +334,78 @@ def _resolve_pre_grad_fusion_options(
     return resolved
 
 
+def fold_integer_scan_difference(graph):
+    for diff in list(graph.nodes):
+        if (
+            diff.op != "call_function"
+            or diff.target is not torch.diff
+            or len(diff.args) != 1
+            or len(diff.kwargs) != 2
+            or "prepend" not in diff.kwargs
+            or diff.kwargs.get("dim") != -1
+        ):
+            continue
+        scan = diff.args[0]
+        leading = diff.kwargs["prepend"]
+        if not (
+            isinstance(scan, torch.fx.Node)
+            and scan.op == "call_function"
+            and scan.target is torch.cumsum
+            and len(scan.args) == 2
+            and scan.args[1] == -1
+            and scan.kwargs == {"dtype": torch.int32}
+            and len(scan.users) == 1
+            and isinstance(leading, torch.fx.Node)
+            and leading.op == "call_function"
+            and leading.target is torch.zeros
+            and all(
+                key in ("device", "dtype", "layout", "pin_memory", "requires_grad")
+                for key in leading.kwargs
+            )
+            and scan.next is leading
+            and leading.next is diff
+        ):
+            continue
+        source = scan.args[0]
+        if not isinstance(source, torch.fx.Node):
+            continue
+        a = source.meta.get("example_value")
+        b = leading.meta.get("example_value")
+        out = diff.meta.get("example_value")
+        if (
+            not isinstance(a, torch.Tensor)
+            or not isinstance(b, torch.Tensor)
+            or not isinstance(out, torch.Tensor)
+            or a.ndim != 3
+            or a.dtype != torch.int32
+            or b.dtype != torch.int32
+            or out.dtype != torch.int32
+            or a.device.type != "mps"
+            or b.device != a.device
+        ):
+            continue
+        rows, cols, width = a.shape
+        if not (
+            statically_known_true(sym_eq(b.shape, (rows, cols, 1)))
+            and statically_known_true(sym_eq(out.shape, a.shape))
+            and statically_known_true(sym_eq(out.stride(), (cols * width, width, 1)))
+            and statically_known_true(width > 0)
+        ):
+            continue
+        # The scan snapshots the source here. Preserve the fresh result
+        # and keep the snapshot at the same point in the graph.
+        with graph.inserting_before(scan):
+            copied = graph.call_function(
+                torch.clone, (source,), {"memory_format": torch.contiguous_format}
+            )
+            copied.meta.update(diff.meta)
+        diff.replace_all_uses_with(copied)
+        graph.erase_node(diff)
+        graph.erase_node(scan)
+        if not leading.users:
+            graph.erase_node(leading)
+
+
 def pre_grad_passes(
     gm: torch.fx.GraphModule,
     example_inputs: Sequence[object] = (),
@@ -418,6 +491,11 @@ def pre_grad_passes(
             GraphTransformObserver(gm, "apply_gumbel_max_trick_pass").apply_graph_pass(
                 apply_gumbel_max_trick_pass.apply
             )
+
+    if config.pattern_matcher and not config.is_predispatch:
+        GraphTransformObserver(gm, "fold_integer_scan_difference").apply_graph_pass(
+            fold_integer_scan_difference
+        )
 
     for pre_grad_custom_pass in get_custom_graph_passes(config.pre_grad_custom_pass):
         GraphTransformObserver(gm, "pre_grad_custom_pass").apply_graph_pass(

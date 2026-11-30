@@ -1027,6 +1027,78 @@ class TestBroadcastCummaxFusion(TestCase):
             self.assertFalse(torch._C._is_alias_of(values, indices))
 
 
+class TestIntegerScanDifferencesFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("kind", ["exact", "nonzero", "retained"])
+    @config.patch(force_disable_caches=True)
+    def test_cancellation(self, device, kind):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal kernel-count regression")
+
+        def fn(x):
+            prefix = torch.cumsum(x * 3, -1, dtype=torch.int32)
+            shape = (*prefix.shape[:-1], 1)
+            if kind == "nonzero":
+                leading = torch.ones(shape, device=x.device, dtype=torch.int32)
+            else:
+                leading = torch.zeros(shape, device=x.device, dtype=torch.int32)
+            result = torch.diff(prefix, dim=-1, prepend=leading) + 7
+            return (prefix, result) if kind == "retained" else (result,)
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        for shape in ((7, 11, 19), (9, 13, 1025)):
+            x = torch.randint(-(2**31), 2**31, shape, dtype=torch.int32, device=device)
+            for dim in range(x.ndim):
+                torch._dynamo.mark_dynamic(x, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x)
+                self.assertEqual(
+                    sum(code.count("= async_compile.metal(") for code in codes),
+                    1 if kind == "exact" else 2,
+                )
+            else:
+                actual = compiled(x)
+            self.assertEqual(actual, fn(x))
+            if kind == "exact":
+                self.assertEqual(actual[0], (x.to(torch.int64) * 3 + 7).to(torch.int32))
+
+    @config.patch(force_disable_caches=True)
+    def test_escaping_result_keeps_contiguous_layout_and_fresh_storage(self, device):
+        def fn(x):
+            prefix = torch.cumsum(x, -1, dtype=torch.int32)
+            zero = torch.zeros(
+                (*prefix.shape[:-1], 1), device=x.device, dtype=torch.int32
+            )
+            return torch.diff(prefix, dim=-1, prepend=zero)
+
+        x = torch.arange(7 * 11 * 19, device=device, dtype=torch.int32).reshape(
+            11, 7, 19
+        )
+        x = x.transpose(0, 1)
+        torch._dynamo.mark_dynamic(x, 2)
+        actual = torch.compile(fn, fullgraph=True)(x)
+        expected = fn(x)
+        self.assertEqual(actual, expected)
+        self.assertEqual(actual.stride(), expected.stride())
+        self.assertFalse(torch._C._is_alias_of(actual, x))
+
+    @config.patch(force_disable_caches=True)
+    def test_zero_prepend_out_preserves_input_write(self, device):
+        def fn(x, buffer):
+            prefix = torch.cumsum(x, -1, dtype=torch.int32)
+            leading = torch.zeros((2, 3, 1), out=buffer)
+            return torch.diff(prefix, dim=-1, prepend=leading)
+
+        x = torch.arange(2 * 3 * 19, device=device, dtype=torch.int32).reshape(2, 3, 19)
+        torch._dynamo.mark_dynamic(x, 2)
+        buffer = torch.full((2, 3, 1), 9, dtype=torch.int32, device=device)
+        actual = torch.compile(fn, fullgraph=True)(x, buffer)
+        self.assertEqual(actual, x)
+        self.assertEqual(buffer, torch.zeros_like(buffer))
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -1465,6 +1537,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestBroadcastCummaxFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestIntegerScanDifferencesFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,
