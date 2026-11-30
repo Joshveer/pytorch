@@ -7597,9 +7597,15 @@ def _make_reduction_inner(
             kept_idx.append(i)
             kept_sizes.append(size[i])
 
+    broadcast_sum_count = None
+    extrema = reduction_type in ("min", "max") and x.get_dtype() == torch.float32
+    int32_sum = (
+        reduction_type == "sum"
+        and x.get_dtype() == torch.int32
+        and override_return_dtype in (None, torch.int32)
+    )
     if (
-        reduction_type in ("min", "max")
-        and x.get_dtype() == torch.float32
+        (extrema or int32_sum)
         and ir.get_device_type(x) == "mps"
         and isinstance(x, TensorBox)
         and isinstance(x.data, ir.ReinterpretView)
@@ -7607,9 +7613,13 @@ def _make_reduction_inner(
         and x.data.get_stride()[reduced_idx[0]] == 0
         and V.graph.sizevars.statically_known_gt(reduced_sizes[0], 0)
     ):
-        # Every reduction lane loads the same value. Only collapse the
-        # dimension when it has at least one element on the existing guards.
-        reduced_sizes[0] = sympy.S.One
+        if extrema:
+            # All lanes load the same value and the existing guards prove it exists.
+            reduced_sizes[0] = sympy.S.One
+        elif V.graph.sizevars.statically_known_leq(reduced_sizes[0], 2**31 - 1):
+            # Multiplying the repeated int32 value by its count fits in int64.
+            broadcast_sum_count = reduced_sizes[0]
+            reduced_sizes[0] = sympy.S.One
 
     # Loop reordering happens after lowering, so the input IR cannot reliably predict
     # when the physical reduction order will differ from the logical order.
@@ -7647,6 +7657,10 @@ def _make_reduction_inner(
         ):
             new_index[idx] = var
         value = inner_loader(new_index)
+        if broadcast_sum_count is not None:
+            wide = ops.to_dtype(value, torch.int64)
+            count = ops.index_expr(broadcast_sum_count, torch.int64)
+            return ops.to_dtype(ops.mul(wide, count), torch.int32)
 
         # For argmax/argmin reductions, return tuple with logical linear index if needed
         if should_compute_logical_index:

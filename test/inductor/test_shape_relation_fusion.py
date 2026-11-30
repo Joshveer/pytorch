@@ -740,6 +740,70 @@ class TestBroadcastExtremaFusion(TestCase):
                 evaluate(x, ref[:0])
 
 
+class TestBroadcastSumFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("kind", ["bounded", "unbounded", "varying"])
+    @config.patch(force_disable_caches=True)
+    def test_dynamic_int32_sum(self, device, kind):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal kernel-count regression")
+
+        def fn(x, ref):
+            row = x.sum(-1, dtype=torch.int32)
+            if kind == "varying":
+                repeated = row.unsqueeze(-1) + ref
+            else:
+                repeated = row.unsqueeze(-1).expand(-1, -1, ref.size(0))
+            return repeated.sum(-1, dtype=torch.int32) * 7
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        for shape, repeat in (((7, 11, 31), 17), ((9, 13, 19), 7)):
+            x = torch.randint(-(2**31), 2**31, shape, dtype=torch.int32, device=device)
+            ref = torch.randint(-100, 100, (repeat,), dtype=torch.int32, device=device)
+            for dim in range(x.ndim):
+                torch._dynamo.mark_dynamic(x, dim)
+            limits = {"min": 2, "max": 64} if kind == "bounded" else {}
+            torch._dynamo.mark_dynamic(ref, 0, **limits)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x, ref)
+                self.assertEqual(
+                    sum(code.count("= async_compile.metal(") for code in codes),
+                    1 if kind == "bounded" else 2,
+                )
+            else:
+                actual = compiled(x, ref)
+            self.assertEqual(counter.frame_count, 1)
+            self.assertEqual(actual, fn(x, ref))
+            self.assertEqual(actual.dtype, torch.int32)
+            if kind != "varying":
+                wide = x.sum(-1, dtype=torch.int32).to(torch.int64) * repeat * 7
+                self.assertTrue((wide.abs() > 2**31).any().item())
+                self.assertEqual(actual, wide.to(torch.int32))
+
+    @parametrize("dtype", [None, torch.int32])
+    @config.patch(force_disable_caches=True)
+    def test_offset_leading_axis_keepdim(self, device, dtype):
+        def fn(x, ref):
+            sliced = x[:, 1:]
+            repeated = sliced.unsqueeze(0).expand(ref.size(0), -1, -1)
+            return repeated.sum(0, dtype=dtype, keepdim=True)
+
+        x = torch.full((7, 11), 2**30, dtype=torch.int32, device=device)
+        compiled = torch.compile(fn, fullgraph=True)
+        for repeat in (0, 1, 7, 17):
+            ref = torch.empty(repeat, device=device)
+            if repeat > 1:
+                torch._dynamo.mark_dynamic(ref, 0, min=2, max=64)
+            actual = compiled(x, ref)
+            expected = fn(x, ref)
+            self.assertEqual(actual, expected)
+            self.assertEqual(actual.stride(), expected.stride())
+            self.assertEqual(actual.dtype, dtype or torch.int64)
+            self.assertFalse(torch._C._is_alias_of(actual, x))
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -1154,6 +1218,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestBroadcastExtremaFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestBroadcastSumFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,
