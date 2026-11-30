@@ -2770,6 +2770,60 @@ def lower_last_integer_scan_element(match, input_, index):
     return L[aten.sum.dim_IntList](input_, [-1], dtype=torch.int32)
 
 
+def _sum_covers_full_integer_topk_axis(match):
+    output = match.output_node()
+    values = output.args[0]
+    topk = values.args[0]
+    source = get_arg_value(topk, 0, "self")
+    k = get_arg_value(topk, 1, "k")
+    dim = get_arg_value(topk, 2, "dim")
+    if not isinstance(source, fx.Node):
+        return False
+    if isinstance(k, fx.Node):
+        k = k.meta.get("val")
+    x = source.meta.get("val")
+    selected = values.meta.get("val")
+    if not (
+        isinstance(x, torch.Tensor)
+        and isinstance(selected, torch.Tensor)
+        and x.ndim == selected.ndim == 2
+        and x.device.type == "mps"
+        and x.dtype == selected.dtype == torch.int32
+        and isinstance(k, (int, torch.SymInt))
+        and dim in (None, -1, 1)
+    ):
+        return False
+    width = x.size(-1)
+    return (
+        statically_known_true(width >= 2)
+        and statically_known_true(width <= torch.iinfo(torch.int32).max)
+        and statically_known_true(sym_eq(k, width))
+        and statically_known_true(sym_eq(x.shape, selected.shape))
+    )
+
+
+@register_graph_pattern(
+    CallFunction(
+        aten.sum.dim_IntList,
+        CallFunction(operator.getitem, CallFunctionVarArgs(aten.topk.default), 0),
+        [-1],
+        dtype=torch.int64,
+    ),
+    extra_check=_sum_covers_full_integer_topk_axis,
+    pass_dict=pass_patterns[0],  # pyrefly: ignore [bad-argument-type]
+)
+def remove_full_integer_topk_before_sum(match, *args, **kwargs):
+    output = match.output_node()
+    values = output.args[0]
+    topk = values.args[0]
+    source = get_arg_value(topk, 0, "self")
+    # The selected values are a permutation of the input axis. With the
+    # proved extent bound, an int64 accumulator holds every exact sum.
+    output.replace_input_with(values, source)
+    match.graph.erase_node(values)
+    match.graph.erase_node(topk)
+
+
 # reciprocal(sqrt(x)) -> rsqrt(x): an unconditional algebraic identity
 # (1 / sqrt(x) == rsqrt(x)) that saves one op per element in the generated kernel.
 @register_graph_pattern(

@@ -1099,6 +1099,79 @@ class TestIntegerScanDifferencesFusion(TestCase):
         self.assertEqual(buffer, torch.zeros_like(buffer))
 
 
+class TestFullIntegerTopkSumFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize(
+        "kind",
+        ["full", "twice", "partial", "indices", "values", "other_axis", "unbounded"],
+    )
+    @config.patch(force_disable_caches=True)
+    def test_removes_only_private_full_axis_topk(self, device, kind):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal kernel-count regression")
+
+        def fn(x, ref):
+            k = ref.size(0) * (2 if kind == "twice" else 1)
+            if kind == "partial":
+                torch._check(k < x.size(1))
+            else:
+                torch._check(k == x.size(1))
+            if kind != "unbounded":
+                torch._check(x.size(1) <= 4096)
+            values, indices = torch.topk(x.bitwise_xor(17), k, dim=-1)
+            axis = 0 if kind == "other_axis" else -1
+            summed = values.sum(axis, dtype=torch.int64).bitwise_xor(31)
+            if kind == "indices":
+                return summed, indices
+            if kind == "values":
+                return summed, values
+            return (summed,)
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True, dynamic=True)
+        optimized = kind in ("full", "twice")
+        for rows, width in ((7, 34), (9, 46), (11, 54)):
+            x = torch.randint(
+                -(2**31), 2**31, (rows, width), dtype=torch.int32, device=device
+            )
+            if kind != "indices":
+                x[0].fill_(torch.iinfo(torch.int32).max)
+                x[1].fill_(torch.iinfo(torch.int32).min)
+            ref = torch.empty(
+                width // 2 if kind in ("twice", "partial") else width, device=device
+            )
+            for tensor in (x, ref):
+                for dim in range(tensor.ndim):
+                    torch._dynamo.maybe_mark_dynamic(tensor, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x, ref)
+                self.assertEqual(
+                    sum(code.count("torch.ops.aten.topk.default(") for code in codes),
+                    int(not optimized),
+                )
+                self.assertEqual(
+                    sum(
+                        line.lstrip()
+                        .partition("(")[0]
+                        .removeprefix("generated_kernel_")
+                        .isdigit()
+                        for code in codes
+                        for line in code.splitlines()
+                    ),
+                    1 if optimized else 2,
+                )
+            else:
+                actual = compiled(x, ref)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(x, ref)
+            self.assertEqual(actual, expected)
+            self.assertEqual(actual[0].stride(), expected[0].stride())
+        if kind == "full":
+            with self.assertRaises(RuntimeError):
+                compiled(x, ref[: ref.size(0) // 2])
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -1543,6 +1616,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestIntegerScanDifferencesFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestFullIntegerTopkSumFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,
