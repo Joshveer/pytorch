@@ -539,6 +539,122 @@ class TestDynamicCatSplitFusion(TestCase):
         self.assertNotEqual(storage, y.untyped_storage().data_ptr())
 
 
+class TestCatSegmentFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("kind", ["exact", "shifted", "live_cat"])
+    @parametrize("training", [False, True])
+    @config.patch(force_disable_caches=True)
+    def test_reduction_epilogue(self, device, kind, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal kernel-count regression")
+
+        def fn(x, y, z):
+            joined = torch.cat((x.sum(-1), y.amax(-1), z.sum(-1)), dim=1)
+            start = x.size(1) - int(kind == "shifted")
+            selected = torch.ops.aten.slice.Tensor(
+                joined, 1, start, x.size(1) + y.size(1)
+            ).sin()
+            return (selected, joined.cos()) if kind == "live_cat" else (selected,)
+
+        expected_launches = (
+            (7 if kind == "live_cat" else 6)
+            if training
+            else {"exact": 1, "shifted": 4, "live_cat": 5}[kind]
+        )
+        torch._dynamo.reset()
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        for rows, widths, reduction in (
+            (17, (31, 47, 23), 32),
+            (19, (37, 29, 53), 48),
+        ):
+            inputs = tuple(
+                torch.randn(
+                    rows, width, reduction, device=device, requires_grad=training
+                )
+                for width in widths
+            )
+            for tensor in inputs:
+                for dim in range(tensor.ndim):
+                    torch._dynamo.mark_dynamic(tensor, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, *inputs)
+                self.assertEqual(
+                    sum(
+                        line.lstrip()
+                        .partition("(")[0]
+                        .removeprefix("generated_kernel_")
+                        .isdigit()
+                        for code in codes
+                        for line in code.splitlines()
+                    ),
+                    expected_launches,
+                )
+            else:
+                actual = compiled(*inputs)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(*inputs)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            if training:
+                grads = tuple(torch.randn_like(out) for out in expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, inputs, grads),
+                    torch.autograd.grad(expected, inputs, grads),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+
+    @parametrize("kind", ["strided", "promoted", "escaped", "layout"])
+    @config.patch(force_disable_caches=True)
+    def test_preserves_observable_slice_semantics(self, device, kind):
+        def fn(x, y, z):
+            joined = torch.cat((x, y, z), dim=1)
+            step = 2 if kind == "strided" else 1
+            selected = joined[:, x.size(1) : x.size(1) + y.size(1) : step]
+            if kind == "escaped":
+                return selected
+            if kind == "promoted":
+                return selected + 1
+            result = selected.sin()
+            if kind == "layout":
+                return result.as_strided((2, 2), (3, 1))
+            return result
+
+        x = torch.randn(17, 23, device=device)
+        z = torch.randn(17, 19, device=device)
+        if kind == "promoted":
+            y = torch.randint(-5, 6, (17, 31), device=device, dtype=torch.int32)
+        else:
+            y = torch.linspace(-2, 2, 17 * 31, device=device).reshape(31, 17).T
+        for tensor in (x, y, z):
+            torch._dynamo.mark_dynamic(tensor, 1)
+        actual = torch.compile(fn, fullgraph=True)(x, y, z)
+        expected = fn(x, y, z)
+        self.assertEqual(actual, expected)
+        if kind == "escaped":
+            self.assertEqual(actual.stride(), expected.stride())
+            self.assertEqual(actual.storage_offset(), expected.storage_offset())
+            self.assertNotEqual(
+                actual.untyped_storage().data_ptr(), y.untyped_storage().data_ptr()
+            )
+
+    @config.patch(force_disable_caches=True)
+    def test_cat_snapshot_survives_input_mutation(self, device):
+        def fn(x, y, z):
+            joined = torch.cat((x, y, z), dim=1)
+            selected = joined[:, x.size(1) : x.size(1) + y.size(1)]
+            y.add_(3)
+            return selected.sin()
+
+        x, y, z = (torch.randn(17, width, device=device) for width in (23, 31, 19))
+        eager_y = y.clone()
+        for tensor in (x, y, z):
+            torch._dynamo.mark_dynamic(tensor, 1)
+        self.assertEqual(torch.compile(fn, fullgraph=True)(x, y, z), fn(x, eager_y, z))
+        self.assertEqual(y, eager_y)
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -941,6 +1057,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestDynamicCatSplitFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestCatSegmentFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,

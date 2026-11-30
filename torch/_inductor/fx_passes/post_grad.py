@@ -1395,6 +1395,95 @@ def cat_slice_cat(match, cat_input, size, dim=1):
         )
 
 
+def _match_slice_of_cat_segment(match: Match) -> bool:
+    sliced = match.output_node()
+    cat = cast(fx.Node, sliced.args[0])
+    result = sliced.meta.get("val")
+    cat_value = cat.meta.get("val")
+    if not isinstance(result, torch.Tensor) or not isinstance(cat_value, torch.Tensor):
+        return False
+
+    rank = cat_value.ndim
+    cat_dim = get_arg_value(cat, 1, "dim")
+    slice_dim = get_arg_value(sliced, 1, "dim")
+    if (cat_dim is not None and not isinstance(cat_dim, int)) or not isinstance(
+        slice_dim, int
+    ):
+        return False
+    dim = _canonicalize_dim_arg(rank, cat_dim)
+    if not 0 <= dim < rank or dim != _canonicalize_dim_arg(rank, slice_dim):
+        return False
+
+    step = get_arg_value(sliced, 4, "step")
+    if step is not None and (not isinstance(step, int) or step != 1):
+        return False
+    start = get_arg_value(sliced, 2, "start")
+    end = get_arg_value(sliced, 3, "end")
+    if start is None:
+        start = 0
+    if isinstance(start, fx.Node):
+        start = start.meta.get("val")
+    if isinstance(end, fx.Node):
+        end = end.meta.get("val")
+    if not isinstance(start, (int, torch.SymInt)) or not isinstance(
+        end, (int, torch.SymInt)
+    ):
+        return False
+
+    inputs = get_arg_value(cat, 0, "tensors")
+    if not isinstance(inputs, (list, tuple)):
+        return False
+    offset: int | torch.SymInt = 0
+    for inp in inputs:
+        if not isinstance(inp, fx.Node):
+            return False
+        value = inp.meta.get("val")
+        if not isinstance(value, torch.Tensor) or value.ndim != rank:
+            return False
+        next_offset = offset + value.size(dim)
+        if (
+            value.dtype == result.dtype
+            and statically_known_true(sym_eq(start, offset))
+            and statically_known_true(sym_eq(end, next_offset))
+            and statically_known_true(sym_eq(result.shape, value.shape))
+        ):
+            if not sliced.users or not _has_only_layout_insensitive_users([sliced]):
+                return False
+            # A later mutation can change the input but not the cat's snapshot.
+            region = get_mutation_region_id(match.graph, sliced)
+            if any(
+                get_mutation_region_id(match.graph, user) != region
+                for user in sliced.users
+            ):
+                return False
+            if _aliased_by_writing_op(cat, [inp]):
+                return False
+            match.kwargs["segment"] = inp
+            return True
+        offset = next_offset
+    return False
+
+
+for _slice_step_args in ((), (Ignored(),)):
+
+    @register_graph_pattern(
+        CallFunction(
+            aten.slice.Tensor,
+            CallFunctionVarArgs(aten.cat.default),
+            Ignored(),
+            Ignored(),
+            Ignored(),
+            *_slice_step_args,
+            _users=MULTIPLE,
+        ),
+        extra_check=_match_slice_of_cat_segment,
+        pass_dict=pass_patterns[1],  # pyrefly: ignore [bad-argument-type]
+    )
+    def fold_slice_of_cat_segment(match: Match, *args, segment: fx.Node, **kwargs):
+        match.output_node().replace_all_uses_with(segment)
+        match.erase_nodes()
+
+
 def is_valid_splitwithsizes_cat(match):
     split_nodes = filter_nodes(match.nodes, aten.split_with_sizes)
     cat_nodes = filter_nodes(match.nodes, aten.cat)
