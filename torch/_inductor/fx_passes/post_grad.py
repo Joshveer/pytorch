@@ -1560,7 +1560,7 @@ def same_meta(node1: torch.fx.Node, node2: torch.fx.Node):
     )
 
 
-def _bounded_zero_based_mps_iota(iota, threshold) -> torch.Tensor | None:
+def _zero_based_mps_iota(iota) -> torch.Tensor | None:
     if not (
         isinstance(iota, fx.Node)
         and iota.op == "call_function"
@@ -1570,19 +1570,28 @@ def _bounded_zero_based_mps_iota(iota, threshold) -> torch.Tensor | None:
     start, step = iota.kwargs.get("start"), iota.kwargs.get("step")
     if not (type(start) is int and start == 0 and type(step) is int and step == 1):
         return None
-    if isinstance(threshold, fx.Node):
-        threshold = threshold.meta.get("val")
     value = iota.meta.get("val")
     if not (
         isinstance(value, torch.Tensor)
         and value.device.type == "mps"
         and value.dtype == torch.int64
         and value.ndim == 1
-        and isinstance(threshold, (int, torch.SymInt))
-        and statically_known_true(value.size(0) <= threshold)
     ):
         return None
     return value
+
+
+def _bounded_zero_based_mps_iota(iota, threshold) -> torch.Tensor | None:
+    value = _zero_based_mps_iota(iota)
+    if isinstance(threshold, fx.Node):
+        threshold = threshold.meta.get("val")
+    if (
+        value is not None
+        and isinstance(threshold, (int, torch.SymInt))
+        and statically_known_true(value.size(0) <= threshold)
+    ):
+        return value
+    return None
 
 
 def _constant_iota_where_branch(match: Match) -> bool:
@@ -1731,6 +1740,43 @@ def _nonzero_mask_selects_the_entire_ramp(match: Match) -> bool:
 def lower_nonzero_complete_ramp(match, ramp, bound):
     copied = L[aten.clone.default](ramp)
     return L[aten.permute.default](L[aten.unsqueeze.default](copied, 0), [1, 0])
+
+
+def _onehot_iotas_cover_rows(match: Match) -> bool:
+    rows = _zero_based_mps_iota(match.kwargs["rows"])
+    classes = _zero_based_mps_iota(match.kwargs["classes"])
+    output = match.output_node().meta.get("val")
+    return (
+        rows is not None
+        and classes is not None
+        and isinstance(output, torch.Tensor)
+        and output.ndim == 1
+        and output.dtype == torch.int64
+        and rows.device == classes.device == output.device
+        and statically_known_true(rows.size(0) <= classes.size(0))
+        and statically_known_true(sym_eq(output.shape, rows.shape))
+        and statically_known_true(sym_eq(output.stride(), (1,)))
+    )
+
+
+@register_lowering_pattern(
+    CallFunction(
+        aten.sum.dim_IntList,
+        CallFunction(
+            aten.eq.Tensor,
+            CallFunction(aten.unsqueeze.default, KeywordArg("rows"), 1),
+            CallFunction(aten.unsqueeze.default, KeywordArg("classes"), 0),
+        ),
+        [-1],
+        _users=MULTIPLE,
+    ),
+    extra_check=_onehot_iotas_cover_rows,
+    pass_number=2,
+)
+def lower_complete_onehot_count(match, rows, classes):
+    return L[aten.full.default](
+        list(rows.get_size()), 1, dtype=torch.int64, device=rows.get_device()
+    )
 
 
 noop_registry: dict[Any, Any] = {}

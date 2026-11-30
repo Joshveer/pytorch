@@ -1476,6 +1476,78 @@ class TestCompleteNonzeroRangeFusion(TestCase):
             compiled(x, ref[:17])
 
 
+class TestCompleteOnehotCountsFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("kind", ["complete", "partial", "shifted"])
+    @parametrize("training", [False, True])
+    @config.patch(force_disable_caches=True)
+    def test_onehot_counts_epilogue(self, device, kind, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal kernel-count regression")
+
+        def fn(x, ref):
+            width, count = x.size(1), ref.size(0)
+            if kind != "partial":
+                torch._check(width >= 8)
+                torch._check(width <= count)
+                torch._check(count <= 128)
+            labels = torch.arange(width, device=x.device)
+            start = int(kind == "shifted")
+            classes = torch.arange(start, count + start, device=x.device)
+            histogram = (labels[:, None] == classes[None, :]).sum(-1)
+            return (x.sum(-1) + histogram).sin()
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        for rows, cols, k, count in ((17, 31, 24, 47), (23, 37, 32, 53)):
+            x = torch.randn(rows, cols, k, device=device, requires_grad=training)
+            ref = torch.empty(cols - 5 if kind == "partial" else count, device=device)
+            for tensor in (x, ref):
+                for dim in range(tensor.ndim):
+                    torch._dynamo.mark_dynamic(tensor, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x, ref)
+                self.assertEqual(
+                    sum(code.count("= async_compile.metal(") for code in codes),
+                    1 + int(training) + int(kind != "complete"),
+                )
+            else:
+                actual = compiled(x, ref)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(x, ref)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            if training:
+                weights = torch.randn_like(expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, x, weights),
+                    torch.autograd.grad(expected, x, weights),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+
+    @config.patch(force_disable_caches=True)
+    def test_counts_have_independent_storage(self, device):
+        def fn(x, ref):
+            torch._check(x.size(0) <= ref.size(0))
+            labels = torch.arange(x.size(0), device=x.device)
+            classes = torch.arange(ref.size(0), device=x.device)
+            return labels, (labels[:, None] == classes[None, :]).sum(-1)
+
+        compiled = torch.compile(fn, fullgraph=True)
+        for width in (17, 1, 0):
+            x, ref = torch.empty(width, device=device), torch.empty(29, device=device)
+            if width > 1:
+                torch._dynamo.mark_dynamic(x, 0)
+                torch._dynamo.mark_dynamic(ref, 0)
+            actual, expected = compiled(x, ref), fn(x, ref)
+            self.assertEqual(actual, expected)
+            self.assertEqual(actual[1].stride(), expected[1].stride())
+            self.assertFalse(torch._C._is_alias_of(*actual))
+            actual[0].fill_(42)
+            self.assertEqual(actual[1], expected[1])
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -1950,6 +2022,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestCompleteNonzeroRangeFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestCompleteOnehotCountsFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,
