@@ -442,6 +442,18 @@ class TestDynamicCatSplitFusion(TestCase):
         self.assertEqual(torch.compile(fn, fullgraph=True)(x, y), fn(x, y))
 
     @config.patch(force_disable_caches=True)
+    def test_layout_sensitive_pointwise_consumer(self, device):
+        def fn(x, y):
+            a, _ = torch.cat((x, y), dim=1).split([x.size(1), y.size(1)], dim=1)
+            return a.sin().as_strided((2, 2), (3, 1))
+
+        x = torch.linspace(-2, 2, 17 * 31, device=device).reshape(31, 17).T
+        y = torch.randn(17, 23, device=device)
+        torch._dynamo.mark_dynamic(x, 1)
+        torch._dynamo.mark_dynamic(y, 1)
+        self.assertEqual(torch.compile(fn, fullgraph=True)(x, y), fn(x, y))
+
+    @config.patch(force_disable_caches=True)
     def test_escaped_split_views(self, device):
         def fn(x, y):
             a, b = torch.cat((x, y), dim=1).split([x.size(1), y.size(1)], dim=1)
