@@ -2619,6 +2619,7 @@ def _has_only_layout_insensitive_users(views: Sequence[torch.fx.Node]) -> bool:
             or not isinstance(target, torch._ops.OpOverload)
             or target._schema.is_mutable
             or torch.Tag.pointwise not in target.tags
+            or torch.Tag.maybe_aliasing_or_mutating in target.tags
             or torch.Tag.nondeterministic_seeded in target.tags
             or any(ret.alias_info is not None for ret in target._schema.returns)
         ):
@@ -2723,6 +2724,50 @@ for _split_arity, _cat_arity in itertools.product((2, 3), (1, 2)):
     )
     def cat_split_replace(match, input_):
         return input_
+
+
+def _selects_exact_end_of_integer_scan(match: Match) -> bool:
+    source = match.kwargs["input_"].meta.get("val")
+    if (
+        not isinstance(source, torch.Tensor)
+        or source.device.type != "mps"
+        or source.dtype != torch.int32
+        or source.ndim == 0
+    ):
+        return False
+    width = source.size(-1)
+    index = match.kwargs["index"]
+    if isinstance(index, fx.Node):
+        index = index.meta.get("val")
+    return (
+        isinstance(index, (int, torch.SymInt))
+        and statically_known_true(width > 0)
+        and (
+            statically_known_true(sym_eq(index, -1))
+            or statically_known_true(sym_eq(index, width - 1))
+        )
+        and _has_only_layout_insensitive_users([match.output_node()])
+    )
+
+
+@register_lowering_pattern(
+    CallFunction(
+        aten.select.int,
+        CallFunction(
+            aten.cumsum.default,
+            KeywordArg("input_"),
+            -1,
+            dtype=torch.int32,
+        ),
+        -1,
+        KeywordArg("index"),
+        _users=MULTIPLE,
+    ),
+    extra_check=_selects_exact_end_of_integer_scan,
+    pass_number=2,
+)
+def lower_last_integer_scan_element(match, input_, index):
+    return L[aten.sum.dim_IntList](input_, [-1], dtype=torch.int32)
 
 
 # reciprocal(sqrt(x)) -> rsqrt(x): an unconditional algebraic identity

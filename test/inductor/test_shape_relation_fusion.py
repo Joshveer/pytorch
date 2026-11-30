@@ -878,6 +878,69 @@ class TestBroadcastVarianceFusion(TestCase):
             self.assertFalse(torch._C._is_alias_of(actual, x))
 
 
+class TestLastIntegerScanFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("kind", ["last", "negative", "penultimate", "full"])
+    @config.patch(force_disable_caches=True)
+    def test_final_int32_prefix(self, device, kind):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal kernel-count regression")
+
+        def fn(x, marker):
+            torch._check(x.size(-1) == marker.size(0))
+            scan = (x * 3).cumsum(-1, dtype=torch.int32)
+            index = -1 if kind == "negative" else marker.size(0) - 1
+            if kind == "penultimate":
+                index -= 1
+            final = scan.select(-1, index) + 3
+            return (final, scan) if kind == "full" else (final,)
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        for rows, cols, width in ((7, 11, 19), (9, 13, 1025)):
+            x = torch.randint(
+                -(2**31), 2**31, (rows, cols, width), dtype=torch.int32, device=device
+            )
+            x[0, 0, :4] = torch.tensor(
+                [2**31 - 1, 1, -(2**31), -1], dtype=torch.int32, device=device
+            )
+            marker = torch.empty(width, device=device)
+            for tensor in (x, marker):
+                for dim in range(tensor.ndim):
+                    torch._dynamo.mark_dynamic(tensor, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x, marker)
+                self.assertEqual(
+                    sum(code.count("= async_compile.metal(") for code in codes),
+                    1 if kind in ("last", "negative") else 2,
+                )
+            else:
+                actual = compiled(x, marker)
+            expected = fn(x, marker)
+            self.assertEqual(actual, expected)
+            if kind != "penultimate":
+                wide = x.to(torch.int64).sum(-1) * 3 + 3
+                self.assertEqual(actual[0], wide.to(torch.int32))
+
+    @config.patch(force_disable_caches=True)
+    def test_escaped_final_prefix_and_empty_axis(self, device):
+        def fn(x):
+            return x.cumsum(-1, dtype=torch.int32).select(-1, -1)
+
+        compiled = torch.compile(fn, fullgraph=True)
+        for width in (19, 1):
+            x = torch.ones(7, 11, width, dtype=torch.int32, device=device)
+            if width > 1:
+                torch._dynamo.mark_dynamic(x, 2)
+            actual, expected = compiled(x), fn(x)
+            self.assertEqual(actual, expected)
+            self.assertEqual(actual.stride(), expected.stride())
+            self.assertEqual(actual.storage_offset(), expected.storage_offset())
+        with self.assertRaises((IndexError, RuntimeError)):
+            compiled(torch.empty(7, 11, 0, dtype=torch.int32, device=device))
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -1304,6 +1367,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestBroadcastVarianceFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestLastIntegerScanFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,
