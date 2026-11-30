@@ -7597,6 +7597,20 @@ def _make_reduction_inner(
             kept_idx.append(i)
             kept_sizes.append(size[i])
 
+    if (
+        reduction_type in ("min", "max")
+        and x.get_dtype() == torch.float32
+        and ir.get_device_type(x) == "mps"
+        and isinstance(x, TensorBox)
+        and isinstance(x.data, ir.ReinterpretView)
+        and len(reduced_idx) == 1
+        and x.data.get_stride()[reduced_idx[0]] == 0
+        and V.graph.sizevars.statically_known_gt(reduced_sizes[0], 0)
+    ):
+        # Every reduction lane loads the same value. Only collapse the
+        # dimension when it has at least one element on the existing guards.
+        reduced_sizes[0] = sympy.S.One
+
     # Loop reordering happens after lowering, so the input IR cannot reliably predict
     # when the physical reduction order will differ from the logical order.
     supports_logical_index_argreduce = (

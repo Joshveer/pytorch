@@ -655,6 +655,91 @@ class TestCatSegmentFusion(TestCase):
         self.assertEqual(y, eager_y)
 
 
+class TestBroadcastExtremaFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("kind", ["max_last", "max_first", "min_last", "varying", "clone"])
+    @parametrize("training", [False, True])
+    @config.patch(force_disable_caches=True)
+    def test_dynamic_reduction_epilogue(self, device, kind, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal kernel-count regression")
+
+        def fn(x, ref):
+            reduced = x.sum(-1)
+            if kind == "max_first":
+                return reduced.unsqueeze(0).expand(ref.size(0), -1, -1).amax(0).sin()
+            if kind == "varying":
+                return (reduced.unsqueeze(-1) + ref).amax(-1).sin()
+            expanded = reduced.unsqueeze(-1).expand(-1, -1, ref.size(0))
+            if kind == "clone":
+                expanded = expanded.clone()
+            result = expanded.amin(-1) if kind == "min_last" else expanded.amax(-1)
+            return result.sin()
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True, dynamic=True)
+        expected_kernels = 1 + int(training) + int(kind in ("varying", "clone"))
+        for rows, cols, width, repeat in ((7, 11, 31, 17), (9, 13, 27, 19)):
+            x = torch.randn(rows, cols, width, device=device, requires_grad=training)
+            ref = torch.randn(repeat, device=device)
+            for tensor in (x, ref):
+                for dim in range(tensor.ndim):
+                    torch._dynamo.maybe_mark_dynamic(tensor, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x, ref)
+                self.assertEqual(
+                    sum(code.count("= async_compile.metal(") for code in codes),
+                    expected_kernels,
+                )
+            else:
+                actual = compiled(x, ref)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(x, ref)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            self.assertEqual(actual.stride(), expected.stride())
+            if training:
+                weight = torch.randn_like(expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, x, weight),
+                    torch.autograd.grad(expected, x, weight),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+
+    @parametrize("maximum", [False, True])
+    @config.patch(force_disable_caches=True)
+    def test_special_values_fresh_storage_and_empty_extent(self, device, maximum):
+        def fn(x, ref):
+            source = x.amax(-1) if maximum else x.amin(-1)
+            expanded = source.unsqueeze(-1).expand(-1, -1, ref.size(0))
+            return source, expanded.amax(-1) if maximum else expanded.amin(-1)
+
+        x = (
+            torch.tensor(
+                [-0.0, 0.0, float("inf"), float("-inf"), float("nan"), 37.0],
+                device=device,
+            )
+            .reshape(2, 3, 1)
+            .expand(2, 3, 31)
+            .contiguous()
+        )
+        ref = torch.empty(17, device=device)
+        for tensor in (x, ref):
+            for dim in range(tensor.ndim):
+                torch._dynamo.maybe_mark_dynamic(tensor, dim)
+        compiled = torch.compile(fn, fullgraph=True, dynamic=True)
+        source, actual = compiled(x, ref)
+        _, expected = fn(x, ref)
+        self.assertEqual(actual, expected, equal_nan=True)
+        self.assertEqual(actual.signbit(), expected.signbit())
+        self.assertEqual(actual.stride(), expected.stride())
+        self.assertFalse(torch._C._is_alias_of(source, actual))
+        for evaluate in (fn, compiled):
+            with self.assertRaises((RuntimeError, IndexError)):
+                evaluate(x, ref[:0])
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -1063,6 +1148,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestCatSegmentFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestBroadcastExtremaFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,
