@@ -2109,6 +2109,35 @@ class TestUnitContractionIntegerMatmul(TestCase):
         self.assertFalse(torch._C._is_alias_of(*actual))
 
 
+class TestUnfoldWindowFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @config.patch(force_disable_caches=True, assert_indirect_indexing=True)
+    def test_default_backward_emits_bounds_indices(self, device):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal bounds code generation")
+
+        def fn(x, template):
+            width = template.size(0)
+            torch._check(x.size(-1) % width == 0)
+            return x.softmax(-1).unfold(-1, width, width).sin()
+
+        x = torch.randn(17, 96, device=device, requires_grad=True)
+        template = torch.empty(8, device=device)
+        for dim in range(x.ndim):
+            torch._dynamo.mark_dynamic(x, dim)
+        actual = torch.compile(fn, fullgraph=True)(x, template)
+        expected = fn(x, template)
+        self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+        weight = torch.randn_like(expected)
+        self.assertEqual(
+            torch.autograd.grad(actual, x, weight),
+            torch.autograd.grad(expected, x, weight),
+            atol=2e-4,
+            rtol=2e-4,
+        )
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -2625,6 +2654,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestUnitContractionIntegerMatmul,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestUnfoldWindowFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,

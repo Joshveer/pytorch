@@ -1311,8 +1311,9 @@ class MetalKernel(SIMDKernel):
         if not (lower or upper):
             return
 
-        expr_str = self.index_to_str(expr)
-        size_str = self.index_to_str(size)
+        # A bounds check can refer to a range variable unused by the load.
+        expr_str = self.index_to_str(self.prepare_indexing(expr))
+        size_str = self.index_to_str(self.prepare_indexing(size))
 
         # Generate bounds checking with error reporting
         # TODO(malfet): Is upper bound inclusive or exclusive?
