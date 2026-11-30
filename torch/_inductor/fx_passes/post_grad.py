@@ -1683,6 +1683,19 @@ def lower_complete_masked_scatter(match, base, ramp, bound, src):
     return L[aten.clone.default](src)
 
 
+def _has_resolved_output_bindings(node: fx.Node) -> bool:
+    bindings = node.meta.get("unbacked_bindings")
+    if not bindings:
+        return True
+    shape_env = V.fake_mode.shape_env
+    if shape_env is None:
+        return False
+    resolved = resolve_unbacked_bindings(shape_env, bindings)
+    return resolved is not None and not any(
+        free_unbacked_symbols(shape_env.replace(symbol)) for symbol in resolved
+    )
+
+
 def _nonzero_mask_selects_the_entire_ramp(match: Match) -> bool:
     ramp = _bounded_zero_based_mps_iota(match.kwargs["ramp"], match.kwargs["bound"])
     node = match.output_node()
@@ -1702,16 +1715,9 @@ def _nonzero_mask_selects_the_entire_ramp(match: Match) -> bool:
         and statically_known_true(sym_eq(output.stride(), (1, n)))
     ):
         return False
-    if bindings := node.meta.get("unbacked_bindings"):
-        shape_env = V.fake_mode.shape_env
-        if shape_env is None:
-            return False
-        resolved = resolve_unbacked_bindings(shape_env, bindings)
-        # The replacement cannot define the original data-dependent count.
-        if resolved is None or any(
-            free_unbacked_symbols(shape_env.replace(symbol)) for symbol in resolved
-        ):
-            return False
+    # The replacement cannot define the original data-dependent count.
+    if not _has_resolved_output_bindings(node):
+        return False
     for user in node.users:
         if user.op == "call_function" and user.target is aten.sym_size.int:
             continue
@@ -1776,6 +1782,46 @@ def _onehot_iotas_cover_rows(match: Match) -> bool:
 def lower_complete_onehot_count(match, rows, classes):
     return L[aten.full.default](
         list(rows.get_size()), 1, dtype=torch.int64, device=rows.get_device()
+    )
+
+
+def _bincount_covers_complete_label_range(match: Match) -> bool:
+    labels = _zero_based_mps_iota(match.kwargs["labels"])
+    minimum = match.kwargs["minimum"]
+    if isinstance(minimum, fx.Node):
+        minimum = minimum.meta.get("val")
+    node = match.output_node()
+    output = node.meta.get("val")
+    return (
+        labels is not None
+        and isinstance(output, torch.Tensor)
+        and isinstance(minimum, (int, torch.SymInt))
+        and output.ndim == 1
+        and labels.device == output.device
+        and output.dtype == torch.int64
+        # The native histogram multiplies each label by the bin count in int64.
+        and statically_known_true(labels.size(0) <= torch.iinfo(torch.int32).max)
+        and statically_known_true(sym_eq(labels.size(0), minimum))
+        and statically_known_true(sym_eq(output.shape, labels.shape))
+        and statically_known_true(sym_eq(output.stride(), (1,)))
+        and _has_resolved_output_bindings(node)
+    )
+
+
+@register_lowering_pattern(
+    CallFunction(
+        aten.bincount.default,
+        KeywordArg("labels"),
+        None,
+        KeywordArg("minimum"),
+        _users=MULTIPLE,
+    ),
+    extra_check=_bincount_covers_complete_label_range,
+    pass_number=2,
+)
+def lower_complete_iota_histogram(match, labels, minimum):
+    return L[aten.full.default](
+        list(labels.get_size()), 1, device=labels.get_device(), dtype=torch.int64
     )
 
 
