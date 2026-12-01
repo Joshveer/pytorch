@@ -2771,6 +2771,124 @@ class TestRowReductionCropFusion(TestCase):
         self.assertTrue(want[0][:2, 0, 0].isnan().all().item())
 
 
+class TestSharedIntegerMetalMatmul(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize(
+        "kind", ["shared", "distinct", "retained", "broadcast", "alpha", "float"]
+    )
+    @config.patch(force_disable_caches=True)
+    def test_shared_factor_and_refusals(self, device, kind):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal integer matrix multiplication")
+
+        def fn(a, b, c, other):
+            if kind != "broadcast":
+                torch._check(b.size(0) == c.size(0))
+                torch._check(b.size(1) == c.size(1))
+            lhs = a @ (b * 3)
+            rhs = (other if kind == "distinct" else a) @ (c * 5)
+            summed = torch.add(lhs, rhs, alpha=2 if kind == "alpha" else 1) + 7
+            return (lhs, summed) if kind == "retained" else (summed,)
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        for m, k, n in ((17, 11, 31), (23, 13, 37)):
+            shapes = ((m, k), (k, n), (k, 1 if kind == "broadcast" else n), (m, k))
+            if kind == "float":
+                args = tuple(
+                    torch.randn(s, device=device, requires_grad=True) for s in shapes
+                )
+            else:
+                args = tuple(
+                    torch.randint(-(2**31), 2**31, s, device=device, dtype=torch.int32)
+                    for s in shapes
+                )
+                args[0][0].fill_(-(2**31))
+                args[1][:, 0].fill_(2**31 - 1)
+                args[2][:, 0].fill_(-(2**31))
+            for t in args:
+                for dim in range(t.ndim):
+                    if t.size(dim) > 1:
+                        torch._dynamo.mark_dynamic(t, dim, min=2, max=256)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, *args)
+                mm_calls = sum(
+                    code.count("torch.ops.aten.mm.default(")
+                    + code.count("extern_kernels.mm(")
+                    + code.count("extern_kernels.addmm(")
+                    for code in codes
+                )
+                if kind != "float":
+                    self.assertEqual(mm_calls, 1 if kind == "shared" else 2)
+                else:
+                    self.assertGreater(mm_calls, 0)
+            else:
+                actual = compiled(*args)
+            expected = fn(*args)
+            self.assertEqual(
+                actual,
+                expected,
+                atol=2e-4 if kind == "float" else 0,
+                rtol=2e-4 if kind == "float" else 0,
+            )
+            self.assertEqual(actual[-1].stride(), expected[-1].stride())
+            self.assertEqual(counter.frame_count, 1)
+            if kind == "shared":
+                a, b, c = [t.cpu().tolist() for t in args[:3]]
+                mask = (1 << 32) - 1
+                dot = sum(a[0][i] * (3 * b[i][0] + 5 * c[i][0]) for i in range(k)) + 7
+                self.assertEqual(actual[0][0, 0].item() & mask, dot & mask)
+            if kind == "float":
+                weight = torch.randn_like(expected[0])
+                self.assertEqual(
+                    torch.autograd.grad(actual[0], args[:3], weight),
+                    torch.autograd.grad(expected[0], args[:3], weight),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+
+    @parametrize("kind", ["small", "bounded", "singleton"])
+    @config.patch(force_disable_caches=True)
+    def test_raw_operands_and_singleton_dispatch(self, device, kind):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal integer matrix multiplication")
+
+        def fn(a, b, c):
+            torch._check(b.size(0) == c.size(0))
+            torch._check(b.size(1) == c.size(1))
+            if kind == "bounded":
+                torch._check(b.numel() >= 4096)
+            return a @ b + a @ c
+
+        m = 17
+        k, n = {"small": (11, 31), "bounded": (64, 64), "singleton": (1, 13)}[kind]
+        args = tuple(
+            torch.randint(-(2**31), 2**31, shape, dtype=torch.int32, device=device)
+            for shape in ((m, k), (k, n), (k, n))
+        )
+        for t in args:
+            for dim in range(t.ndim):
+                if t.size(dim) > 1:
+                    torch._dynamo.mark_dynamic(t, dim, min=2, max=128)
+        actual, codes = run_and_get_code(torch.compile(fn, fullgraph=True), *args)
+        self.assertEqual(actual, fn(*args))
+        self.assertEqual(
+            sum(
+                code.count("torch.ops.aten.mm.default(")
+                + code.count("extern_kernels.mm(")
+                + code.count("extern_kernels.addmm(")
+                for code in codes
+            ),
+            {"small": 2, "bounded": 1, "singleton": 1}[kind],
+        )
+        if kind == "singleton":
+            # Existing singleton lowering handles one term and leaves addmm.
+            self.assertTrue(any("extern_kernels.addmm(" in code for code in codes))
+        for operand in args:
+            self.assertFalse(torch._C._is_alias_of(actual, operand))
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -3335,6 +3453,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestRowReductionCropFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestSharedIntegerMetalMatmul,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,

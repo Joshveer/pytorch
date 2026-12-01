@@ -2391,6 +2391,74 @@ def crop_through_row_reduction(match, input_, start, end):
     return L[aten.sum.dim_IntList](cropped, [-1])
 
 
+def _shared_integer_matmul_domain(match: Match) -> bool:
+    if (
+        match.kwargs["a"] is not match.kwargs["other"]
+        or len(OrderedSet(filter_nodes(match.nodes, aten.mm.default))) != 2
+    ):
+        return False
+    a, b, c = (match.kwargs[k].meta.get("val") for k in ("a", "b", "c"))
+    if not (
+        isinstance(a, torch.Tensor)
+        and isinstance(b, torch.Tensor)
+        and isinstance(c, torch.Tensor)
+        and a.ndim == b.ndim == c.ndim == 2
+        and a.dtype == b.dtype == c.dtype == torch.int32
+        and a.device == b.device == c.device
+        and a.device.type == "mps"
+    ):
+        return False
+    limit = torch.iinfo(torch.int32).max
+    # Raw operands need a new pre-add launch, so require enough work to
+    # amortize it unless a private pointwise RHS can absorb the addition.
+    private_pointwise = any(
+        isinstance(node.target, torch._ops.OpOverload)
+        and torch.Tag.pointwise in node.target.tags
+        and not node.target._schema.is_mutable
+        and torch.Tag.maybe_aliasing_or_mutating not in node.target.tags
+        and all(ret.alias_info is None for ret in node.target._schema.returns)
+        and len(node.users) == 1
+        for node in (match.kwargs["b"], match.kwargs["c"])
+    )
+    return (
+        (private_pointwise or statically_known_true(b.numel() >= 4096))
+        and statically_known_true(sym_eq(b.shape, c.shape))
+        and statically_known_true(sym_eq(a.size(1), b.size(0)))
+        # Leave the already-optimized singleton contraction on its own path.
+        and statically_known_true(a.size(1) > 1)
+        and all(
+            statically_known_true(s <= limit) for s in (a.size(0), a.size(1), b.size(1))
+        )
+    )
+
+
+@register_lowering_pattern(
+    CallFunction(
+        aten.add.Tensor,
+        CallFunction(aten.mm.default, KeywordArg("a"), KeywordArg("b")),
+        CallFunction(aten.mm.default, KeywordArg("other"), KeywordArg("c")),
+        _users=MULTIPLE,
+    ),
+    extra_check=_shared_integer_matmul_domain,
+    pass_number=1,
+)
+def lower_shared_integer_matmul(match, a, b, other, c):
+    load_b, load_c = b.make_loader(), c.make_loader()
+
+    def add_low_bits(index):
+        lhs = ops.to_dtype_bitcast(load_b(index), torch.uint32, torch.int32)
+        rhs = ops.to_dtype_bitcast(load_c(index), torch.uint32, torch.int32)
+        return ops.to_dtype_bitcast(ops.add(lhs, rhs), torch.int32, torch.uint32)
+
+    merged = ir.Pointwise.create(
+        device=b.get_device(),
+        dtype=torch.int32,
+        inner_fn=add_low_bits,
+        ranges=b.get_size(),
+    )
+    return L[aten.mm.default](a, merged)
+
+
 noop_registry: dict[Any, Any] = {}
 
 
