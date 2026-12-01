@@ -2338,6 +2338,59 @@ def diagonal_of_row_reduction(match, input_):
     return L[aten.sum.dim_IntList](selected, [-1])
 
 
+def _safe_crop_of_row_reduction(match: Match) -> bool:
+    value = match.kwargs["input_"].meta.get("val")
+    result = match.output_node().meta.get("val")
+    if (
+        not isinstance(value, torch.Tensor)
+        or value.ndim != 3
+        or value.device.type != "mps"
+        or value.dtype != torch.float32
+        or not isinstance(result, torch.Tensor)
+        or result.ndim != 2
+    ):
+        return False
+    start, end = [
+        v.meta.get("val") if isinstance(v, fx.Node) else v
+        for v in (match.kwargs["start"], match.kwargs["end"])
+    ]
+    if not isinstance(start, (int, torch.SymInt)) or not isinstance(
+        end, (int, torch.SymInt)
+    ):
+        return False
+    if not (
+        statically_known_true(start >= 0)
+        and statically_known_true(end > start)
+        and statically_known_true(end <= value.size(1))
+        and statically_known_true(sym_eq(result.size(1), end - start))
+        # Near-full crops do not pay for their new reduction indexing.
+        and statically_known_true(8 * (end - start) <= value.size(1))
+        and statically_known_true(
+            result.numel() * value.size(2) <= torch.iinfo(torch.int32).max
+        )
+    ):
+        return False
+    # The original result is a view. Only value consumers may bypass it.
+    return _has_only_layout_insensitive_users([match.output_node()])
+
+
+@register_lowering_pattern(
+    CallFunction(
+        aten.slice.Tensor,
+        CallFunction(aten.sum.dim_IntList, KeywordArg("input_"), [-1]),
+        1,
+        KeywordArg("start"),
+        KeywordArg("end"),
+        _users=MULTIPLE,
+    ),
+    extra_check=_safe_crop_of_row_reduction,
+    pass_number=2,
+)
+def crop_through_row_reduction(match, input_, start, end):
+    cropped = L[aten.slice](input_, 1, start, end)
+    return L[aten.sum.dim_IntList](cropped, [-1])
+
+
 noop_registry: dict[Any, Any] = {}
 
 

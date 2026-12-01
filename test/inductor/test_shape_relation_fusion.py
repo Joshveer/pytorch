@@ -2682,6 +2682,95 @@ class TestDiagonalRowReductionFusion(TestCase):
         self.assertTrue(torch._C._is_alias_of(*actual))
 
 
+class TestRowReductionCropFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("kind", ["prefix", "offset", "shared", "unbounded", "broad"])
+    @parametrize("training", [False, True])
+    @config.patch(force_disable_caches=True)
+    def test_rectangular_window(self, device, kind, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal cropped reduction")
+
+        def fn(x, y):
+            rows = x.sum(-1)
+            start = 0 if kind == "prefix" else y.size(0)
+            end = start + y.size(1)
+            torch._check(end < x.size(1))
+            result = rows[:, start:end].sin() + y
+            return (rows, result) if kind == "shared" else (result,)
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        shapes = (
+            ((17, 79, 31, 32), (23, 83, 37, 48))
+            if kind == "broad"
+            else ((17, 128, 9, 32), (23, 139, 13, 48))
+        )
+        for rows, width, selected, depth in shapes:
+            args = (
+                torch.randn(rows, width, depth, device=device, requires_grad=training),
+                torch.randn(rows, selected, device=device, requires_grad=training),
+            )
+            spatial = (70, 100) if kind == "broad" else (112, 160)
+            kept = (20, 44) if kind == "broad" else (8, 14)
+            for t, bounds in zip(
+                args, (((16, 24), spatial, (16, 64)), ((16, 24), kept)), strict=True
+            ):
+                for dim, (lo, hi) in enumerate(bounds):
+                    limits = {} if kind == "unbounded" else {"min": lo, "max": hi}
+                    torch._dynamo.mark_dynamic(t, dim, **limits)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, *args)
+                kernels = (
+                    1 + int(training) + int(kind in ("shared", "unbounded", "broad"))
+                )
+                self.assertEqual(
+                    sum(c.count("= async_compile.metal(") for c in codes), kernels
+                )
+            else:
+                actual = compiled(*args)
+            expected = fn(*args)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            self.assertEqual(actual[-1].stride(), expected[-1].stride())
+            self.assertEqual(counter.frame_count, 1)
+            if training:
+                weights = tuple(torch.randn_like(t) for t in expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, args, weights),
+                    torch.autograd.grad(expected, args, weights),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+
+    @config.patch(force_disable_caches=True)
+    def test_discarded_nonfinite_nonlinear_gradient(self, device):
+        def fn(x, y):
+            start, width = y.shape
+            torch._check(start + width < x.size(1))
+            return x.square().sum(-1)[:, start : start + width].sin() + y
+
+        x = torch.randn(18, 129, 65, device=device)[1:, 1:, 1::2]
+        x[0, 0, 0] = float("nan")
+        x[1, 0, 0] = float("inf")
+        x.requires_grad_()
+        y = torch.randn(17, 9, device=device, requires_grad=True)
+        for t, bounds in (
+            (x, ((16, 24), (112, 160), (16, 64))),
+            (y, ((16, 24), (8, 14))),
+        ):
+            for dim, (lo, hi) in enumerate(bounds):
+                torch._dynamo.mark_dynamic(t, dim, min=lo, max=hi)
+        compiled = torch.compile(fn, fullgraph=True)
+        actual, expected = compiled(x, y), fn(x, y)
+        self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+        weight = torch.randn_like(expected)
+        got = torch.autograd.grad(actual, (x, y), weight)
+        want = torch.autograd.grad(expected, (x, y), weight)
+        self.assertEqual(got, want, atol=2e-4, rtol=2e-4, equal_nan=True)
+        self.assertTrue(want[0][:2, 0, 0].isnan().all().item())
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -3240,6 +3329,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestDiagonalRowReductionFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestRowReductionCropFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,
