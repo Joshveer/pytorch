@@ -2290,6 +2290,54 @@ def lower_scatter_add_complete_regular_groups(match, base, ramp, group, src):
     return L[aten.view.dtype](reduced, torch.int32)
 
 
+def _diagonal_covers_row_reduction_columns(match: Match) -> bool:
+    value = match.kwargs["input_"].meta.get("val")
+    diag = match.output_node()
+    result = diag.meta.get("val")
+    if (
+        not isinstance(value, torch.Tensor)
+        or value.ndim != 3
+        or value.device.type != "mps"
+        or value.dtype != torch.float32
+        or not isinstance(result, torch.Tensor)
+        or result.ndim != 1
+        or not statically_known_true(value.size(1) <= value.size(0))
+        or not statically_known_true(sym_eq(result.size(0), value.size(1)))
+        # Avoid launch-dominated workloads that regressed in Metal timing.
+        or not statically_known_true(value.numel() >= 16384)
+    ):
+        return False
+    # The original diagonal is a view of the intermediate reduction.
+    # Restrict the change to value consumers.
+    return _has_only_layout_insensitive_users([diag])
+
+
+@register_lowering_pattern(
+    CallFunction(
+        aten.diagonal.default,
+        CallFunction(aten.sum.dim_IntList, KeywordArg("input_"), [-1]),
+        _users=MULTIPLE,
+    ),
+    extra_check=_diagonal_covers_row_reduction_columns,
+    pass_number=2,
+)
+def diagonal_of_row_reduction(match, input_):
+    _, columns, width = input_.get_size()
+    load = input_.make_loader()
+
+    def diagonal_rows(index):
+        i, lane = index
+        return load((i, i, lane))
+
+    selected = ir.Pointwise.create(
+        device=input_.get_device(),
+        dtype=input_.get_dtype(),
+        inner_fn=diagonal_rows,
+        ranges=[columns, width],
+    )
+    return L[aten.sum.dim_IntList](selected, [-1])
+
+
 noop_registry: dict[Any, Any] = {}
 
 

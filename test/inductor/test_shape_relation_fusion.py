@@ -2602,6 +2602,86 @@ class TestRegularIntegerSegmentFusion(TestCase):
         self.assertEqual(compiled(x[:0], ref), fn(x[:0], ref))
 
 
+class TestDiagonalRowReductionFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize(
+        "kind,training",
+        [
+            ("covered", False),
+            ("covered", True),
+            ("offset", False),
+            ("other_axis", False),
+            ("row_limited", False),
+            ("small", False),
+        ],
+    )
+    @config.patch(force_disable_caches=True)
+    def test_diagonal_coverage(self, device, kind, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal diagonal reduction")
+
+        def fn(x):
+            if kind in ("covered", "small"):
+                torch._check(x.size(1) <= x.size(0))
+            dim = 1 if kind == "other_axis" else -1
+            return x.sum(dim).diagonal(offset=int(kind == "offset")).sin()
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        shapes = (
+            ((33, 17, 39), (39, 21, 45))
+            if kind == "covered"
+            else ((17, 11, 19), (23, 13, 27))
+        )
+        for a, b, width in shapes:
+            if kind == "row_limited":
+                a, b = b, a
+            x = torch.randn(a, b, width, device=device, requires_grad=training)
+            bounds = [(16, 64), (5, 15), (16, 64)]
+            if kind == "covered":
+                bounds = [(32, 64), (16, 24), (32, 64)]
+            if kind == "row_limited":
+                bounds[0], bounds[1] = bounds[1], bounds[0]
+            for i, (lo, hi) in enumerate(bounds):
+                torch._dynamo.mark_dynamic(x, i, min=lo, max=hi)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x)
+                self.assertEqual(
+                    sum(c.count("= async_compile.metal(") for c in codes),
+                    4 if training else (1 if kind == "covered" else 2),
+                )
+            else:
+                actual = compiled(x)
+            expected = fn(x)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            self.assertEqual(actual.stride(), expected.stride())
+            self.assertEqual(counter.frame_count, 1)
+            if training:
+                weight = torch.randn_like(expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, x, weight),
+                    torch.autograd.grad(expected, x, weight),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+
+    @config.patch(force_disable_caches=True)
+    def test_returned_diagonal_keeps_alias(self, device):
+        def fn(x):
+            total = x.sum(-1)
+            return total, total.diagonal()
+
+        x = torch.randn(18, 12, 41, device=device)[1:, 1:, 1::2]
+        for dim in range(x.ndim):
+            torch._dynamo.mark_dynamic(x, dim)
+        actual, expected = torch.compile(fn, fullgraph=True)(x), fn(x)
+        self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+        self.assertEqual(actual[1].stride(), expected[1].stride())
+        self.assertEqual(actual[1].storage_offset(), expected[1].storage_offset())
+        self.assertTrue(torch._C._is_alias_of(*actual))
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -3154,6 +3234,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestRegularIntegerSegmentFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestDiagonalRowReductionFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,
