@@ -2404,6 +2404,102 @@ class TestNestedIntegerExtremaFusion(TestCase):
                 self.assertEqual(actual[0][0].item(), torch.iinfo(torch.int32).min)
 
 
+class TestCompleteImageTilesFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize(
+        "kind,training",
+        [
+            ("complete", False),
+            ("complete", True),
+            ("dynamic", False),
+            ("dynamic", True),
+            ("overlap", False),
+            ("odd", False),
+        ],
+    )
+    @config.patch(force_disable_caches=True)
+    def test_tiles_and_refusals(self, device, kind, training):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal fold and unfold")
+
+        def fn(x):
+            image = x.sum(-1)
+            h, w = image.shape[-2:]
+            if kind in ("complete", "dynamic"):
+                torch._check(h % 2 == 0)
+                torch._check(w % 2 == 0)
+            step = 1 if kind == "overlap" else 2
+            columns = F.unfold(image, kernel_size=2, stride=step)
+            return F.fold(columns, (h, w), kernel_size=2, stride=step).sin()
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        for batch, channels, depth in ((3, 5, 17), (5, 7, 23)):
+            h, w = (16, 18) if kind == "dynamic" and batch == 5 else (12, 14)
+            x = torch.randn(
+                batch,
+                channels,
+                h + int(kind == "odd"),
+                w,
+                depth,
+                device=device,
+                requires_grad=training,
+            )
+            for axis in range(x.ndim):
+                if kind != "dynamic" and axis in (2, 3):
+                    torch._dynamo.mark_static(x, axis)
+                else:
+                    torch._dynamo.mark_dynamic(x, axis)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x)
+                self.assertEqual(
+                    sum(code.count("= async_compile.metal(") for code in codes),
+                    (2 if training else 1) if kind in ("complete", "dynamic") else 4,
+                )
+            else:
+                actual = compiled(x)
+            self.assertEqual(counter.frame_count, 1)
+            expected = fn(x)
+            self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
+            self.assertEqual(actual.stride(), expected.stride())
+            if training:
+                weight = torch.randn_like(expected)
+                self.assertEqual(
+                    torch.autograd.grad(actual, x, weight),
+                    torch.autograd.grad(expected, x, weight),
+                    atol=2e-4,
+                    rtol=2e-4,
+                )
+
+    @config.patch(force_disable_caches=True)
+    def test_zero_accumulation_and_fresh_result(self, device):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal fold and unfold")
+
+        def fn(x):
+            tiles = F.unfold(x, kernel_size=2, stride=2)
+            return x, F.fold(tiles, x.shape[-2:], kernel_size=2, stride=2)
+
+        x = torch.zeros(3, 5, 12, 14, device=device)
+        x[0, 0, 0, :5] = torch.tensor(
+            [-0.0, 0.0, float("inf"), -float("inf"), float("nan")], device=device
+        )
+        for axis in (0, 1):
+            torch._dynamo.mark_dynamic(x, axis)
+        compiled = torch.compile(fn, fullgraph=True)
+        source, actual = compiled(x)
+        _, expected = fn(x)
+        self.assertEqual(actual, expected, equal_nan=True)
+        self.assertEqual(actual[0, 0, 0, :4].signbit(), expected[0, 0, 0, :4].signbit())
+        self.assertEqual(actual.stride(), expected.stride())
+        self.assertFalse(torch._C._is_alias_of(source, actual))
+        zeros = torch.zeros_like(x).requires_grad_()
+        output = compiled(zeros)[1]
+        weight = torch.randn_like(output)
+        self.assertEqual(torch.autograd.grad(output, zeros, weight)[0], weight)
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -2944,6 +3040,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestNestedIntegerExtremaFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestCompleteImageTilesFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,

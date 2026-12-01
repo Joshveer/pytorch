@@ -608,6 +608,83 @@ def move_layer_norm_crop(graph: torch.fx.Graph) -> None:
         graph.erase_node(norm)
 
 
+def fold_complete_image_tiles(graph):
+    """Replace private tiled unfold/fold with a fresh pointwise result."""
+    for fold in graph.find_nodes(op="call_function", target=torch.nn.functional.fold):
+        if len(fold.args) != 2 or dict(fold.kwargs) != {"kernel_size": 2, "stride": 2}:
+            continue
+        unfold, size = fold.args
+        if not (
+            isinstance(unfold, torch.fx.Node)
+            and unfold.op == "call_function"
+            and unfold.target is torch.nn.functional.unfold
+            and len(unfold.args) == 1
+            and dict(unfold.kwargs) == {"kernel_size": 2, "stride": 2}
+            and len(unfold.users) == 1
+            and unfold.next is fold
+            and isinstance(size, (list, tuple))
+            and len(size) == 2
+        ):
+            continue
+        source = unfold.args[0]
+        if not isinstance(source, torch.fx.Node):
+            continue
+        x = source.meta.get("example_value")
+        restored = fold.meta.get("example_value")
+        if not (
+            isinstance(x, torch.Tensor)
+            and isinstance(restored, torch.Tensor)
+            and x.ndim == 4
+            and x.dtype == restored.dtype == torch.float32
+            and x.device.type == "mps"
+            and x.device == restored.device
+        ):
+            continue
+        _, channels, height, width = x.shape
+
+        def scalar(value):
+            return (
+                value.meta.get("example_value")
+                if isinstance(value, torch.fx.Node)
+                else value
+            )
+
+        out_h, out_w = map(scalar, size)
+        if not isinstance(out_h, (int, torch.SymInt)) or not isinstance(
+            out_w, (int, torch.SymInt)
+        ):
+            continue
+        contiguous = (channels * height * width, height * width, width, 1)
+        if not (
+            statically_known_true(channels > 0)
+            and statically_known_true(height >= 2)
+            and statically_known_true(width >= 2)
+            and statically_known_true(height % 2 == 0)
+            and statically_known_true(width % 2 == 0)
+            and statically_known_true(sym_eq((height, width), (out_h, out_w)))
+            and statically_known_true(sym_eq(x.shape, restored.shape))
+            and statically_known_true(sym_eq(x.stride(), contiguous))
+            and statically_known_true(sym_eq(restored.stride(), contiguous))
+        ):
+            continue
+        with graph.inserting_before(fold):
+            # Fold accumulates a lone contribution from +0. Subtract a
+            # detached copy only at zero to preserve the sign and derivative.
+            zeros = graph.call_function(torch.eq, (source, 0.0))
+            detached = graph.call_method("detach", (source,))
+            positive_zero = graph.call_function(torch.sub, (source, detached))
+            replacement = graph.call_function(
+                torch.where, (zeros, positive_zero, source)
+            )
+            zeros.meta["example_value"] = x == 0.0
+            detached.meta["example_value"] = x.detach()
+            positive_zero.meta["example_value"] = x - x.detach()
+            replacement.meta.update(fold.meta)
+        fold.replace_all_uses_with(replacement)
+        graph.erase_node(fold)
+        graph.erase_node(unfold)
+
+
 def pre_grad_passes(
     gm: torch.fx.GraphModule,
     example_inputs: Sequence[object] = (),
@@ -706,6 +783,9 @@ def pre_grad_passes(
         )
         GraphTransformObserver(gm, "move_layer_norm_crop").apply_graph_pass(
             move_layer_norm_crop
+        )
+        GraphTransformObserver(gm, "fold_complete_image_tiles").apply_graph_pass(
+            fold_complete_image_tiles
         )
 
     for pre_grad_custom_pass in get_custom_graph_passes(config.pre_grad_custom_pass):
