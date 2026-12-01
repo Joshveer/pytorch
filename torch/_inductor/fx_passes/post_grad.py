@@ -2197,6 +2197,99 @@ def lower_nested_amax_after_flat_slice(match, input_, start, target):
     return L[aten.amax](grouped, [-1, -2])
 
 
+def _scatter_add_has_complete_regular_groups(match: Match) -> bool:
+    base = match.kwargs["base"]
+    src = match.kwargs["src"].meta.get("val")
+    ramp_val = _zero_based_mps_iota(match.kwargs["ramp"])
+    group = match.kwargs["group"]
+    if not (
+        isinstance(base, fx.Node)
+        and base.target is aten.full.default
+        and len(base.args) == 2
+        and type(base.args[1]) is int
+        and base.args[1] == 0
+        and ramp_val is not None
+    ):
+        return False
+    base_val = base.meta.get("val")
+    index = cast(fx.Node, match.output_node().args[2]).meta.get("val")
+    if isinstance(group, fx.Node):
+        group = group.meta.get("val")
+    if not (
+        isinstance(src, torch.Tensor)
+        and isinstance(base_val, torch.Tensor)
+        and isinstance(index, torch.Tensor)
+        and src.ndim == base_val.ndim == index.ndim == 2
+        and src.device.type == "mps"
+        and src.dtype == base_val.dtype == torch.int32
+        and ramp_val.dtype == index.dtype == torch.int64
+        and src.device == base_val.device == ramp_val.device == index.device
+        and isinstance(group, (int, torch.SymInt))
+    ):
+        return False
+    rows, width = src.shape
+    groups = base_val.size(1)
+    return all(
+        statically_known_true(fact)
+        for fact in (
+            group >= 2,
+            rows > 0,
+            width >= 2 * group,
+            src.storage_offset() + src.numel() <= torch.iinfo(torch.int32).max,
+            sym_eq(width % group, 0),
+            sym_eq(width // group, groups),
+            sym_eq(width, ramp_val.size(0)),
+            sym_eq(rows, base_val.size(0)),
+            sym_eq((rows, width), index.shape),
+            sym_eq(src.stride(), (width, 1)),
+        )
+    )
+
+
+@register_lowering_pattern(
+    CallFunction(
+        aten.scatter_add.default,
+        KeywordArg("base"),
+        1,
+        CallFunction(
+            aten.expand.default,
+            CallFunction(
+                aten.unsqueeze.default,
+                CallFunction(
+                    aten.div.Tensor_mode,
+                    KeywordArg("ramp"),
+                    KeywordArg("group"),
+                    rounding_mode="floor",
+                ),
+                0,
+            ),
+            Ignored(),
+        ),
+        KeywordArg("src"),
+        _users=MULTIPLE,
+    ),
+    extra_check=_scatter_add_has_complete_regular_groups,
+    pass_number=2,
+)
+def lower_scatter_add_complete_regular_groups(match, base, ramp, group, src):
+    load = src.make_loader()
+
+    def load_group(index):
+        row, bucket, lane = index
+        value = load((row, bucket * group + lane))
+        return ops.to_dtype_bitcast(value, torch.uint32, torch.int32)
+
+    grouped = ir.Pointwise.create(
+        device=src.get_device(),
+        dtype=torch.uint32,
+        inner_fn=load_group,
+        ranges=[*base.get_size(), group],
+    )
+    # Unsigned accumulation preserves the native int32 result's low bits.
+    reduced = L[aten.sum.dim_IntList](grouped, [-1], dtype=torch.uint32)
+    return L[aten.view.dtype](reduced, torch.int32)
+
+
 noop_registry: dict[Any, Any] = {}
 
 

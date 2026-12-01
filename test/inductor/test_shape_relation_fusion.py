@@ -2500,6 +2500,108 @@ class TestCompleteImageTilesFusion(TestCase):
         self.assertEqual(torch.autograd.grad(output, zeros, weight)[0], weight)
 
 
+class TestRegularIntegerSegmentFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @parametrize("kind", ["bounded", "unbounded", "rotated", "seeded", "ragged"])
+    @config.patch(force_disable_caches=True)
+    def test_segment_groups(self, device, kind):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal segment scatter-add")
+
+        def fn(x, ref):
+            rows, width = x.shape
+            group = ref.size(0)
+            torch._check(group >= 2)
+            if kind != "unbounded":
+                torch._check(rows <= 64)
+                torch._check(width <= 4096)
+                torch._check(group <= 64)
+                torch._check(width >= 2 * group)
+            if kind != "ragged":
+                torch._check(width % group == 0)
+            labels = torch.arange(width, device=x.device)
+            if kind == "rotated":
+                labels = (labels + 1) % width
+            index = (labels // group).unsqueeze(0).expand(rows, width)
+            buckets = (
+                (width + group - 1) // group if kind == "ragged" else width // group
+            )
+            seed = torch.full(
+                (rows, buckets),
+                17 if kind == "seeded" else 0,
+                device=x.device,
+                dtype=x.dtype,
+            )
+            return torch.scatter_add(seed, 1, index, x).bitwise_xor(31)
+
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True, dynamic=True)
+        for rows, width, group in ((7, 60, 5), (9, 77, 7)):
+            width += int(kind == "ragged")
+            x = torch.randint(
+                -(2**31), 2**31, (rows, width), dtype=torch.int32, device=device
+            )
+            x[0, :group] = torch.iinfo(torch.int32).max
+            x[1, :group] = torch.iinfo(torch.int32).min
+            marker = torch.empty(group, device=device)
+            for t in (x, marker):
+                for dim in range(t.ndim):
+                    torch._dynamo.maybe_mark_dynamic(t, dim)
+            if counter.frame_count == 0:
+                actual, codes = run_and_get_code(compiled, x, marker)
+                self.assertEqual(
+                    sum(c.count("= async_compile.metal(") for c in codes),
+                    1 if kind == "bounded" else 3,
+                )
+            else:
+                actual = compiled(x, marker)
+            expected = fn(x, marker)
+            self.assertEqual(actual, expected)
+            self.assertEqual(actual.stride(), expected.stride())
+            self.assertEqual(counter.frame_count, 1)
+            if kind == "bounded":
+                wide = x.reshape(rows, -1, group).sum(-1, dtype=torch.int64)
+                self.assertEqual(actual, wide.to(torch.int32).bitwise_xor(31))
+
+    @config.patch(force_disable_caches=True)
+    def test_offset_source_and_fresh_seed(self, device):
+        if torch.device(device).type != "mps":
+            self.skipTest("Metal segment scatter-add")
+
+        def fn(x, ref):
+            rows, width = x.shape
+            group = ref.size(0)
+            torch._check(rows <= 64)
+            torch._check(width <= 4096)
+            torch._check(group <= 64)
+            torch._check(group >= 2)
+            torch._check(width >= 2 * group)
+            torch._check(width % group == 0)
+            labels = (
+                (torch.arange(width, device=x.device) // group)
+                .unsqueeze(0)
+                .expand(rows, width)
+            )
+            seed = torch.zeros((rows, width // group), device=x.device, dtype=x.dtype)
+            return seed, torch.scatter_add(seed, 1, labels, x)
+
+        storage = torch.randint(-1000, 1000, (8, 60), dtype=torch.int32, device=device)
+        x, ref = storage[1:], torch.empty(5, device=device)
+        compiled = torch.compile(fn, fullgraph=True, dynamic=True)
+        seed, actual = compiled(x, ref)
+        expected_seed, expected = fn(x, ref)
+        self.assertEqual(seed, expected_seed)
+        self.assertEqual(actual, expected)
+        self.assertFalse(torch._C._is_alias_of(seed, actual))
+        self.assertFalse(torch._C._is_alias_of(x, actual))
+        seed.fill_(17)
+        self.assertEqual(actual, expected)
+        with self.assertRaises(RuntimeError):
+            compiled(x[:, :-1], ref)
+        self.assertEqual(compiled(x[:0], ref), fn(x[:0], ref))
+
+
 class TestParallelReductionFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -3046,6 +3148,12 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestCompleteImageTilesFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestRegularIntegerSegmentFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,
