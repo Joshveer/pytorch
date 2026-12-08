@@ -526,10 +526,43 @@ class SizeVarAllocator:
                             base = m[rest]
             return base
 
+        def linear_max(base):
+            """Exact maximum of a base linear in the iteration variables.
+
+            Symbolic extents leave the variables unbounded in var_to_range, so
+            e.g. 8*s*d0 + d1 with d0 < 8*t, d1 < 8*s is otherwise not bounded.
+            """
+            base = sympy.expand(base)
+            iter_vars = OrderedSet(v for v in base.free_symbols if v in var_ranges)
+            if not iter_vars:
+                return None
+            coeffs = {v: base.coeff(v) for v in iter_vars}
+            rest = sympy.expand(base - sum(c * v for v, c in coeffs.items()))
+            if rest.free_symbols & iter_vars or any(
+                c.free_symbols & iter_vars or not statically_known(c >= 0)
+                for c in coeffs.values()
+            ):
+                return None
+            return sympy.expand(
+                rest + sum(c * (var_ranges[v] - 1) for v, c in coeffs.items())
+            )
+
         def visit_indexing_div(base, divisor):
             base = remove_zero_terms(base, divisor)
             if statically_known(base >= 0) and statically_known(base < divisor):
                 return sympy.S.Zero
+            # (q*divisor + r) // divisor == q + r // divisor for integer q.
+            # FloorDiv.eval does this only for integer divisors.
+            if base.is_Add and not divisor.is_number and statically_known(divisor > 0):
+                quotient, rest = [], []
+                for term in base.args:
+                    q = sympy.cancel(term / divisor)
+                    if sympy.fraction(q)[1] == 1:
+                        quotient.append(q)
+                    else:
+                        rest.append(term)
+                if quotient:
+                    return sympy.Add(*quotient) + FloorDiv(sympy.Add(*rest), divisor)
             # FloorDiv(ModularIndexing(b, d1, m), d2) = ModularIndexing(b, d1*d2, m//d2)
             if isinstance(base, ModularIndexing) and isinstance(divisor, sympy.Integer):
                 b, d1, m = base.args
@@ -550,8 +583,12 @@ class SizeVarAllocator:
                 ) and self.statically_known_multiple_of(inner_modulus, period):
                     return ModularIndexing(inner_base, inner_divisor * divisor, modulus)
 
-            can_remove_mod = statically_known(base >= 0) and statically_known(
-                base < modulus * divisor
+            can_remove_mod = statically_known(base >= 0) and (
+                statically_known(base < modulus * divisor)
+                or (
+                    (upper := linear_max(base)) is not None
+                    and statically_known(upper < modulus * divisor)
+                )
             )
 
             if can_remove_mod:
@@ -677,22 +714,16 @@ class SizeVarAllocator:
         """
         return statically_known_true(self.shape_env, expr)
 
-    def known_equal_shape_products(self, left: Expr, right: Expr) -> bool:
-        """Read an existing equality between differently factored 2-D or 3-D extents."""
-        if not (
-            isinstance(left, sympy.Mul)
-            and isinstance(right, sympy.Mul)
-            and 2 <= len(left.args) <= 3
-            and 2 <= len(right.args) <= 3
-            and all(s.is_Symbol for s in (*left.args, *right.args))
-        ):
-            return False
-        return self.shape_env.axioms.get(sympy.Eq(left, right)) == sympy.true
-
     def statically_known_equals(self, left: Expr | int, right: Expr | int) -> bool:
         """
         Returns a bool indicating if it is sound to optimize as if left and right are equal.
+
+        Callers that compare extents to decide fusion or tiling should use this
+        instead of structural ``==``: after a dynamic reshape, equal extents can
+        be written differently, e.g. s0*s1 and s2*((s0*s1)//s2).
         """
+        if left == right:
+            return True
         # CPU scheduler callers also compare tuples of reduction dimensions.
         if isinstance(left, Expr):
             left = self.simplify(left)

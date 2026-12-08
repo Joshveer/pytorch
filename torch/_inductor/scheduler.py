@@ -11450,14 +11450,14 @@ class Scheduler:
             or read.mode is not None
             or write.mode is not None
             # Loop normalization can collapse a multidimensional access to one axis.
-            or not 1 <= len(read.size) <= 3
-            or not 1 <= len(write.size) <= 3
+            or not read.size
+            or not write.size
             or read.size == write.size
             or (
                 reduction_width is not None
                 and (
-                    len(read.size) != 3
-                    or len(write.size) != 3
+                    len(read.size) < 2
+                    or len(write.size) < 2
                     or read.size[-1] != reduction_width
                     or write.size[-1] != reduction_width
                 )
@@ -11477,12 +11477,12 @@ class Scheduler:
                 stride *= size
             if dep.index != index:
                 return False
+        read_size, write_size = read.size, write.size
         if reduction_width is not None:
-            return V.graph.sizevars.known_equal_shape_products(
-                sympy_product(read.size[:-1]), sympy_product(write.size[:-1])
-            )
-        return V.graph.sizevars.known_equal_shape_products(
-            sympy_product(read.size), sympy_product(write.size)
+            # The widths already match; compare the row counts.
+            read_size, write_size = read_size[:-1], write_size[:-1]
+        return V.graph.sizevars.statically_known_equals(
+            sympy_product(read_size), sympy_product(write_size)
         )
 
     def _shared_reshape_reduction_read(
@@ -11504,7 +11504,7 @@ class Scheduler:
             return None
         _, (numel1, rnumel1) = node1.group
         _, (numel2, rnumel2) = node2.group
-        if rnumel1 != rnumel2 or not V.graph.sizevars.known_equal_shape_products(
+        if rnumel1 != rnumel2 or not V.graph.sizevars.statically_known_equals(
             numel1, numel2
         ):
             return None
@@ -11880,11 +11880,13 @@ class Scheduler:
         if score:
             return _construct_return_value(score, 0, False)
 
-        if node1.is_reduction() and not node2.is_reduction():
-            for write in node1.read_writes.writes:
+        # A producer's write and its consumer's read can describe the same
+        # contiguous buffer with differently factored (but equal) extents.
+        for producer, consumer in ((node1, node2), (node2, node1)):
+            for write in producer.read_writes.writes:
                 if any(
                     self._same_flat_reshape_access(read, write)
-                    for read in node2.read_writes.reads
+                    for read in consumer.read_writes.reads
                 ):
                     return _construct_return_value(
                         self.dep_size_hint(write, count_bytes), 0, False

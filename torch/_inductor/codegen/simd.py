@@ -904,9 +904,11 @@ class SIMDKernel(Kernel[CSEVariableType], Generic[CSEVariableType]):
         current_group = 0
         for length_group in lengths:
             # Use the node's factorization when splitting this same flat domain.
-            if 1 <= len(length_group) <= 3 and current_group < len(remaining):
-                extent = sympy_product(length_group)
-                if sv.known_equal_shape_products(remaining[current_group], extent):
+            if length_group and current_group < len(remaining):
+                extent = sv.simplify(sympy_product(length_group))
+                if extent != remaining[current_group] and sv.statically_known_equals(
+                    remaining[current_group], extent
+                ):
                     remaining[current_group] = extent
             return_getters = []
             for size in length_group:
@@ -969,6 +971,14 @@ class SIMDKernel(Kernel[CSEVariableType], Generic[CSEVariableType]):
                     # A must be > B .
                     #
                     sv.statically_known_gt(FloorDiv(size, remaining[current_group]), 1)
+                    # A known multiple that is known to differ is larger. E.g.
+                    # group_norm records Mod(C, G) == 0 and C != G for symbolic C.
+                    or (
+                        sv.statically_known_multiple_of(size, remaining[current_group])
+                        and sv.statically_known_true(
+                            sympy.Ne(size, remaining[current_group])
+                        )
+                    )
                 ):
                     # need to break size in two
                     if not sv.statically_known_multiple_of(
@@ -978,6 +988,27 @@ class SIMDKernel(Kernel[CSEVariableType], Generic[CSEVariableType]):
 
                     size1 = remaining[current_group]
                     size2 = FloorDiv(size, remaining[current_group])
+                    return_getters.append(
+                        # pyrefly: ignore [bad-argument-type]
+                        make_combined(
+                            [size2],
+                            [
+                                add_range(current_group, size1),
+                                add_range(current_group + 1, size2),
+                            ],
+                        )
+                    )
+                # The size is provably the product of the next two groups, but
+                # written differently (e.g. s0*s1 == s2*s3 after a reshape).
+                elif (
+                    current_group + 1 < len(remaining)
+                    and not sv.statically_known_equals(remaining[current_group + 1], 1)
+                    and sv.statically_known_equals(
+                        size, remaining[current_group] * remaining[current_group + 1]
+                    )
+                ):
+                    size1 = remaining[current_group]
+                    size2 = remaining[current_group + 1]
                     return_getters.append(
                         # pyrefly: ignore [bad-argument-type]
                         make_combined(
@@ -3056,6 +3087,31 @@ class SIMDScheduling(BaseScheduling):
             reads & (node1.get_buffer_names() - on_tile)
         )
 
+    @staticmethod
+    def _numels_match(
+        numel: sympy.Expr,
+        other: sympy.Expr,
+        group: tuple[sympy.Expr, ...],
+        nodes: Sequence[scheduler.SchedulerNode],
+        reduction_numel: sympy.Expr = sympy.S.One,
+    ) -> bool:
+        """Whether a kernel over ``numel`` can run ``nodes`` that iterate ``other``.
+
+        Extents are compared through ShapeEnv facts, not their symbolic form.
+        Equal extents factored differently (e.g. s0*s1 and s2*s3 related by a
+        dynamic reshape) also require every node's ranges to split onto ``group``.
+        """
+        if numel == other:
+            return True
+        return (
+            not any(n.is_template() for n in nodes)
+            and V.graph.sizevars.statically_known_equals(numel, other)
+            and all(
+                SIMDKernel.is_compatible(group, n.get_ranges(), reduction_numel)
+                for n in nodes
+            )
+        )
+
     def can_fuse(self, node1, node2):
         """
         Hook called by Scheduler to determine if the Triton backend
@@ -3092,19 +3148,12 @@ class SIMDScheduling(BaseScheduling):
                 return False
 
         if node1.is_reduction() and node2.is_reduction():
-            reduction_can_fuse = rnumel1 == rnumel2 and (
-                numel1 == numel2
-                or (
-                    self.scheduler is not None
-                    and self.scheduler._shared_reshape_reduction_read(node1, node2)
-                    is not None
-                    and all(
-                        SIMDKernel.is_compatible(
-                            (numel1, rnumel1), n.get_ranges(), reduction_numel=rnumel1
-                        )
-                        for n in [*node1.get_nodes(), *node2.get_nodes()]
-                    )
-                )
+            reduction_can_fuse = rnumel1 == rnumel2 and self._numels_match(
+                numel1,
+                numel2,
+                (numel1, rnumel1),
+                [*node1.get_nodes(), *node2.get_nodes()],
+                reduction_numel=rnumel1,
             )
             if not reduction_can_fuse:
                 from torch._inductor.scheduler import MixOrderReduction
@@ -3171,7 +3220,15 @@ class SIMDScheduling(BaseScheduling):
             return reduction_can_fuse
 
         if not node1.is_reduction() and not node2.is_reduction():
-            if not (numel1 == numel2 and rnumel1 == rnumel2):
+            if not (
+                rnumel1 == rnumel2
+                and self._numels_match(
+                    numel1,
+                    numel2,
+                    (numel1, rnumel1),
+                    [*node1.get_nodes(), *node2.get_nodes()],
+                )
+            ):
                 if not node2.is_template():
                     why(
                         "numel/rnumel mismatch (non-reduce) (%s, %s), (%s, %s)",
@@ -3240,7 +3297,9 @@ class SIMDScheduling(BaseScheduling):
                     f"got {rnumel1} and {rnumel2}"
                 )
             ordinary_fusion = False
-            if numel1 == numel2 * rnumel2:
+            if self._numels_match(
+                numel2 * rnumel2, numel1, (numel2, rnumel2), node1.get_nodes()
+            ):
                 ordinary_fusion = all(
                     SIMDKernel.is_compatible((numel2, rnumel2), n.get_ranges())
                     for n in node1.get_nodes()
@@ -3260,13 +3319,8 @@ class SIMDScheduling(BaseScheduling):
                     if not ordinary_fusion:
                         why("invalid tiling for reduction")
             else:
-                ordinary_fusion = numel1 == numel2 or (
-                    bool(node2.get_operation_names() & node1.ancestors)
-                    and V.graph.sizevars.known_equal_shape_products(numel1, numel2)
-                    and all(
-                        SIMDKernel.is_compatible((numel2,), n.get_ranges())
-                        for n in node1.get_nodes()
-                    )
+                ordinary_fusion = self._numels_match(
+                    numel2, numel1, (numel2,), node1.get_nodes()
                 )
                 if not ordinary_fusion:
                     why("nodes numel incompatibility")
@@ -3460,30 +3514,22 @@ class SIMDScheduling(BaseScheduling):
         current_loop_has_reduction = False
         completed_reduction_loop = False
 
+        sv = V.graph.sizevars
+
         def fits_in_main_body(n):
             _, (node_numel, node_rnumel) = n.group
-            return (
-                node_rnumel == rnumel
-                and (
-                    node_numel == numel
-                    or (
-                        n.is_reduction()
-                        and V.graph.sizevars.known_equal_shape_products(
-                            node_numel, numel
-                        )
-                    )
-                )
-            ) or (node_numel == numel * rnumel and node_rnumel == 1)
+            if node_rnumel == rnumel:
+                return sv.statically_known_equals(node_numel, numel)
+            return node_rnumel == 1 and sv.statically_known_equals(
+                node_numel, numel * rnumel
+            )
 
         def fits_outside_reduction(n):
             _, (node_numel, node_rnumel) = n.group
             return (
                 node_rnumel == 1
                 and rnumel != 1
-                and (
-                    node_numel == numel
-                    or V.graph.sizevars.known_equal_shape_products(node_numel, numel)
-                )
+                and sv.statically_known_equals(node_numel, numel)
             )
 
         def expect_improved_memory_usage(n):
@@ -5996,7 +6042,13 @@ class SIMDScheduling(BaseScheduling):
         is_pointwise = "x" in tiling
 
         total_numel = numel * reduction_numel
-        missing_tiling = [total_numel / sympy_product(splits)]
+        splits_numel = sympy_product(splits)
+        # The splits may come from a node whose extents are equal to the
+        # kernel's but factored differently (e.g. across a dynamic reshape).
+        if V.graph.sizevars.statically_known_equals(total_numel, splits_numel):
+            missing_tiling = [sympy.S.One]
+        else:
+            missing_tiling = [total_numel / splits_numel]
 
         tiling_args = (
             (splits, missing_tiling) if is_pointwise else (missing_tiling, splits)

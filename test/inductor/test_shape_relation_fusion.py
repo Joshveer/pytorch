@@ -35,7 +35,7 @@ from torch.testing._internal.common_utils import (
     run_tests,
     TestCase,
 )
-from torch.utils._sympy.functions import FloorDiv, Max, Mod
+from torch.utils._sympy.functions import FloorDiv, Max, Mod, ModularIndexing
 from torch.utils._sympy.value_ranges import ValueRanges
 
 
@@ -233,6 +233,67 @@ class TestShapeRelationSimplify(TestCase):
         result = sv.simplify(expr)
         for value in range(0, 1025, 8):
             self.assertEqual(result.subs(c, value), expr.subs(c, value))
+
+    @staticmethod
+    def _reshape_facts():
+        env = ShapeEnv()
+        hints = dict(a=6, b=10, c=4, d=15, g=21)
+        s = SimpleNamespace(
+            **{
+                name: env.create_symbol(
+                    hint, LocalSource(name), dynamic_dim=DimDynamic.DYNAMIC
+                )
+                for name, hint in hints.items()
+            }
+        )
+        # The guard a reshape from (a, b) to (c, d) records.
+        env.evaluate_expr(sympy.Eq(s.a * s.b, s.c * s.d))
+        return env, s
+
+    def test_reshape_fact_proves_equal_extents(self):
+        env, s = self._reshape_facts()
+        sv = SizeVarAllocator(env)
+        before = (list(env.guards), dict(env.replacements))
+        self.assertTrue(sv.statically_known_equals(s.a * s.b, s.c * s.d))
+        self.assertTrue(sv.statically_known_equals(s.c * s.d, s.a * s.b))
+        self.assertFalse(sv.statically_known_equals(s.a * s.b, s.c * s.g))
+        self.assertFalse(sv.statically_known_equals(s.a * s.c, s.b * s.d))
+        self.assertEqual(before, (list(env.guards), dict(env.replacements)))
+
+    def test_symbolic_extent_index_simplification(self):
+        env = ShapeEnv()
+        a, b, c = (
+            env.create_symbol(hint, LocalSource(name), dynamic_dim=DimDynamic.DYNAMIC)
+            for name, hint in (("a", 12), ("b", 13), ("c", 2))
+        )
+        sv = SizeVarAllocator(env)
+        d0, d1 = sympy.symbols("d0 d1", integer=True, nonnegative=True)
+        rows = a * b
+        # A pointwise loop reindexed onto group_norm's [8*c, 8*rows] reduction.
+        expr = rows * ModularIndexing(8 * d0 * rows + d1, rows, 64 * c)
+        expr += ModularIndexing(d1, 1, rows)
+        ranges = {d0: 8 * c, d1: 8 * rows}
+        self.assertEqual(sv._simplify_with_ranges(expr, ranges), 8 * d0 * rows + d1)
+        quotient = FloorDiv(8 * d0 * rows + d1, rows)
+        self.assertEqual(
+            sv._simplify_with_ranges(quotient, ranges), 8 * d0 + FloorDiv(d1, rows)
+        )
+        # One more row exceeds the period, so the modulus must stay.
+        longer = {d0: 8 * c + 1, d1: 8 * rows}
+        self.assertTrue(sv._simplify_with_ranges(expr, longer).has(ModularIndexing))
+
+    def test_split_flat_range_onto_proven_product(self):
+        env, s = self._reshape_facts()
+        sv = SizeVarAllocator(env)
+        with V.set_graph_handler(SimpleNamespace(sizevars=sv)):
+            ranges, getters = SIMDKernel._split_iteration_ranges(
+                [s.c, s.d], [[s.a * s.b], []]
+            )
+            self.assertEqual(ranges, [[s.c], [s.d]])
+            i, j = sympy.symbols("i j", integer=True, nonnegative=True)
+            self.assertEqual(getters[0][0]([i, j]), s.d * i + j)
+            with self.assertRaises(CantSplit):
+                SIMDKernel._split_iteration_ranges([s.c, s.g], [[s.a * s.b], []])
 
 
 class TestSplitHeadFusion(TestCase):
@@ -2908,7 +2969,9 @@ class TestParallelReductionFusion(TestCase):
         torch._dynamo.reset()
         counter = CompileCounterWithBackend("inductor")
         compiled = torch.compile(fn, backend=counter, fullgraph=True)
-        expected_kernels = 1 + int(permuted) + 3 * int(training)
+        # Training adds the backward kernel and the forward's saved amax mask,
+        # which static shapes fuse into the reduction but dynamic shapes don't yet.
+        expected_kernels = 1 + 2 * int(training)
         shapes = (
             ((6, 10, 32), (4, 15)),
             ((8, 15, 48), (5, 24)),
@@ -2942,6 +3005,101 @@ class TestParallelReductionFusion(TestCase):
 
         if not permuted:
             self.assertEqual(counter.frame_count, 1)
+
+
+class TestReshapeExtentFusion(TestCase):
+    """A realized producer and its consumer across a dynamic reshape.
+
+    The reshape records x.numel() == y.numel() as s0*s1 == s2*s3. The dynamic
+    graph should fuse as much as the static one: one kernel for the pointwise
+    consumer. Static shapes do not fuse the reduction consumer either, because
+    the producer's loops are only merged after fusion.
+    """
+
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @staticmethod
+    def _kernel_count(codes):
+        return sum(
+            code.count("= async_compile.metal(") + code.count("= async_compile.triton(")
+            for code in codes
+        )
+
+    @parametrize("consumer", ["reduction", "pointwise"])
+    @config.patch(force_disable_caches=True)
+    def test_realized_producer_across_dynamic_reshape(self, device, consumer):
+        if torch.device(device).type == "cpu":
+            self.skipTest("Kernel-count regression is for SIMD GPU backends")
+
+        def fn(x, y):
+            z = x.exp()
+            w = z.reshape(y.shape)
+            return z, w.sum(-1) if consumer == "reduction" else w * y
+
+        x = torch.randn(6, 10, device=device)
+        y = torch.randn(4, 15, device=device)
+        torch._dynamo.reset()
+        static = torch.compile(fn, dynamic=False, fullgraph=True)
+        _, static_codes = run_and_get_code(static, x, y)
+        static_kernels = self._kernel_count(static_codes)
+        self.assertEqual(static_kernels, 1 if consumer == "pointwise" else 2)
+
+        torch._dynamo.reset()
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        for index, (source, target) in enumerate(
+            (((6, 10), (4, 15)), ((8, 9), (12, 6)), ((5, 7), (7, 5)))
+        ):
+            x = torch.randn(source, device=device)
+            y = torch.randn(target, device=device)
+            for tensor in (x, y):
+                for dim in range(tensor.ndim):
+                    torch._dynamo.mark_dynamic(tensor, dim)
+            if index == 0:
+                actual, codes = run_and_get_code(compiled, x, y)
+                self.assertEqual(self._kernel_count(codes), static_kernels)
+            else:
+                actual = compiled(x, y)
+            self.assertEqual(actual, fn(x, y))
+        self.assertEqual(counter.frame_count, 1)
+
+
+class TestDynamicGroupNormFusion(TestCase):
+    hw_classification = HardwareClassification.ACCELERATOR
+
+    @config.patch(force_disable_caches=True)
+    def test_group_norm_silu_dynamic_batch_and_spatial(self, device):
+        if torch.device(device).type == "cpu":
+            self.skipTest("Kernel-count regression is for SIMD GPU backends")
+
+        def fn(x, weight, bias):
+            return F.silu(F.group_norm(x, 8, weight, bias))
+
+        def kernel_count(codes):
+            markers = ("= async_compile.metal(", "= async_compile.triton(")
+            return sum(code.count(m) for code in codes for m in markers)
+
+        weight = torch.randn(64, device=device)
+        bias = torch.randn(64, device=device)
+        x = torch.randn(2, 64, 12, 12, device=device)
+        torch._dynamo.reset()
+        static = torch.compile(fn, dynamic=False, fullgraph=True)
+        _, static_codes = run_and_get_code(static, x, weight, bias)
+
+        torch._dynamo.reset()
+        counter = CompileCounterWithBackend("inductor")
+        compiled = torch.compile(fn, backend=counter, fullgraph=True)
+        for index, shape in enumerate(((2, 64, 12, 12), (3, 64, 7, 9), (4, 64, 5, 16))):
+            x = torch.randn(shape, device=device)
+            for dim in (0, 2, 3):
+                torch._dynamo.mark_dynamic(x, dim)
+            if index == 0:
+                actual, codes = run_and_get_code(compiled, x, weight, bias)
+                self.assertEqual(kernel_count(codes), kernel_count(static_codes))
+            else:
+                actual = compiled(x, weight, bias)
+            self.assertEqual(actual, fn(x, weight, bias), atol=1e-4, rtol=1e-4)
+        self.assertEqual(counter.frame_count, 1)
 
 
 class TestGuardedShapeFusion(TestCase):
@@ -3465,6 +3623,18 @@ instantiate_device_type_tests(
 )
 instantiate_device_type_tests(
     TestParallelReductionFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestDynamicGroupNormFusion,
+    globals(),
+    except_for=("xpu", "privateuse1"),
+    allow_mps=True,
+)
+instantiate_device_type_tests(
+    TestReshapeExtentFusion,
     globals(),
     except_for=("xpu", "privateuse1"),
     allow_mps=True,
