@@ -11433,11 +11433,28 @@ class Scheduler:
 
     @staticmethod
     def _same_index_with_prefix_size(read: MemoryDep, write: MemoryDep) -> bool:
-        return (
-            read.index == write.index
-            and len(read.size) >= len(write.size)
+        if not (
+            len(read.size) >= len(write.size)
             and read.size[: len(write.size)] == write.size
-        )
+        ):
+            return False
+        if read.index == write.index:
+            return True
+        # Strides can be written differently across a dynamic reshape, e.g.
+        # s1 and (s0*s2)//s3; compare the index linearly, term by term.
+        sv = V.graph.sizevars
+        read_index, write_index = sympy.expand(read.index), sympy.expand(write.index)
+        loop_vars = OrderedSet(read.var_names) | OrderedSet(write.var_names)
+        for var in loop_vars:
+            read_coeff, write_coeff = read_index.coeff(var), write_index.coeff(var)
+            if (read_coeff.free_symbols | write_coeff.free_symbols) & loop_vars:
+                return False
+            if not sv.statically_known_equals(read_coeff, write_coeff):
+                return False
+            read_index -= read_coeff * var
+            write_index -= write_coeff * var
+        # Any remaining (non-linear) use of the loop variables must match exactly.
+        return sv.statically_known_equals(read_index, write_index)
 
     # StarDep doesn't match MemoryDep, and indirect indexing is not fusible.
     def _same_flat_reshape_access(

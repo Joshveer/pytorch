@@ -872,6 +872,11 @@ class SIMDKernel(Kernel[CSEVariableType], Generic[CSEVariableType]):
                 # The range is exactly a whole number of windows. Retain the
                 # known second factor instead of creating a nested floor divide.
                 remaining[i] = window
+            elif expr != remaining[i] and sv.statically_known_equals(
+                remaining[i], expr
+            ):
+                # E.g. s94 consumes (s27*s77)//s17 left after a reshape split.
+                remaining[i] = sympy.S.One
             else:
                 if not sv.statically_known_multiple_of(remaining[i], expr):
                     raise CantSplit(remaining[i], expr)

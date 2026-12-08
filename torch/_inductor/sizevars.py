@@ -469,13 +469,18 @@ class SizeVarAllocator:
 
         return simplify_loops
 
-    def _simplify_with_ranges(self, expr: Expr, var_ranges: VarRanges) -> Expr:
+    def _simplify_with_ranges(
+        self, expr: Expr, var_ranges: VarRanges, keep_divisible_forms: bool = False
+    ) -> Expr:
         """
         Simplify indexing expression with knowledge of the ranges of
         iteration variables.
         """
 
-        expr = join_dimensions(self.simplify(expr))
+        if not keep_divisible_forms:
+            # ShapeEnv.simplify would fold k*(s//k) back into s.
+            expr = self.simplify(expr)
+        expr = join_dimensions(expr)
         original_expr = expr
 
         var_to_range = dict(self.shape_env.var_to_range)
@@ -564,10 +569,12 @@ class SizeVarAllocator:
                 if quotient:
                     return sympy.Add(*quotient) + FloorDiv(sympy.Add(*rest), divisor)
             # FloorDiv(ModularIndexing(b, d1, m), d2) = ModularIndexing(b, d1*d2, m//d2)
-            if isinstance(base, ModularIndexing) and isinstance(divisor, sympy.Integer):
+            # d2 == 0 would leave the original undefined, so d2 >= 0 suffices.
+            if isinstance(base, ModularIndexing) and statically_known(divisor >= 0):
                 b, d1, m = base.args
-                if m % divisor == 0:
-                    return ModularIndexing(b, d1 * divisor, FloorDiv(m, divisor))
+                q = sympy.cancel(m / divisor)
+                if sympy.fraction(q)[1] == 1:
+                    return ModularIndexing(b, d1 * divisor, q)
             return FloorDiv(base, divisor)
 
         def visit_modular_indexing(base, divisor, modulus):
@@ -615,7 +622,16 @@ class SizeVarAllocator:
             )
 
         if expr != original_expr:
-            return self._simplify_with_ranges(expr, var_ranges)
+            return self._simplify_with_ranges(expr, var_ranges, keep_divisible_forms)
+        if keep_divisible_forms:
+            return expr
+
+        forms = self._divisible_symbol_forms(expr)
+        if forms and (expanded := expr.xreplace(forms)) != expr:
+            simplified = self._simplify_with_ranges(expanded, var_ranges, True)
+            ops = (FloorDiv, ModularIndexing)
+            if len(simplified.atoms(*ops)) < len(expr.atoms(*ops)):
+                return simplified.subs({form: sym for sym, form in forms.items()})
         return expr
 
     def _simplify_loops_impl(
@@ -729,7 +745,27 @@ class SizeVarAllocator:
             left = self.simplify(left)
         if isinstance(right, Expr):
             right = self.simplify(right)
-        return self.statically_known_true(sympy.Eq(left, right))  # type: ignore[arg-type]
+        if self.statically_known_true(sympy.Eq(left, right)):  # type: ignore[arg-type]
+            return True
+        if not isinstance(left, (Expr, int)) or not isinstance(right, (Expr, int)):
+            return False
+        diff = sympy.sympify(left - right)
+        forms = self._divisible_symbol_forms(diff)
+        return bool(forms) and sympy.expand(diff.xreplace(forms)) == 0
+
+    def _divisible_symbol_forms(self, expr: Expr) -> dict[sympy.Symbol, Expr]:
+        """Map each symbol s in expr with a recorded Mod(s, k) == 0 to k*(s//k).
+
+        Such a symbol can appear both bare and as s//k, e.g. group_norm's
+        channels and channels per group; only the second form lets the two
+        cancel.
+        """
+        return {
+            sym: k * FloorDiv(sym, k)
+            for fact in self.shape_env.divisible
+            if (sym := fact.args[0]) in expr.free_symbols
+            and (k := fact.args[1]).is_Integer
+        }
 
     def statically_known_list_equals(
         self, left: Sequence[Expr], right: Sequence[Expr]
@@ -863,6 +899,11 @@ class SizeVarAllocator:
             return gcd != 1 and (
                 gcd == denominator or self.simplify(gcd - denominator) == 0
             )
+
+        # E.g. s0*s1*s2 / (4*s2) cancels to s0*s1/4, then use Mod(s1, 4) == 0.
+        num, den = sympy.fraction(sympy.cancel(numerator / denominator))
+        if den.is_Integer and den > 0 and self._is_multiple_of(num, int(den)):
+            return True
 
         try:
             if gcd_covers_denominator(simple_floordiv_gcd(numerator, denominator)):

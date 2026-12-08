@@ -295,6 +295,34 @@ class TestShapeRelationSimplify(TestCase):
             with self.assertRaises(CantSplit):
                 SIMDKernel._split_iteration_ranges([s.c, s.g], [[s.a * s.b], []])
 
+    def test_divisible_symbol_forms(self):
+        env = ShapeEnv()
+        n, c, h = (
+            env.create_symbol(hint, LocalSource(name), dynamic_dim=DimDynamic.DYNAMIC)
+            for name, hint in (("n", 3), ("c", 8), ("h", 10))
+        )
+        # The guard group_norm records for 4 groups.
+        env.evaluate_expr(sympy.Eq(Mod(c, 4), 0))
+        sv = SizeVarAllocator(env)
+        per_group, numel = FloorDiv(c, 4), n * c * h
+        self.assertTrue(
+            sv.statically_known_equals(FloorDiv(numel, 4), n * h * per_group)
+        )
+        self.assertFalse(
+            sv.statically_known_equals(FloorDiv(numel, 8), n * h * per_group)
+        )
+        self.assertTrue(sv.statically_known_multiple_of(numel, 4 * n))
+        self.assertFalse(sv.statically_known_multiple_of(numel, 8 * n))
+        # An elementwise loop over [n, c, h] reindexed onto group_norm's
+        # [4*n, h*(c//4)] statistics rows reads the statistics at row d0.
+        d0, d1 = sympy.symbols("d0 d1", integer=True, nonnegative=True)
+        flat = d0 * h * per_group + d1
+        index = 4 * FloorDiv(flat, c * h) + FloorDiv(
+            ModularIndexing(flat, h, c), per_group
+        )
+        ranges = {d0: 4 * n, d1: h * per_group}
+        self.assertEqual(sv._simplify_with_ranges(index, ranges), d0)
+
 
 class TestSplitHeadFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
@@ -2969,9 +2997,9 @@ class TestParallelReductionFusion(TestCase):
         torch._dynamo.reset()
         counter = CompileCounterWithBackend("inductor")
         compiled = torch.compile(fn, backend=counter, fullgraph=True)
-        # Training adds the backward kernel and the forward's saved amax mask,
-        # which static shapes fuse into the reduction but dynamic shapes don't yet.
-        expected_kernels = 1 + 2 * int(training)
+        # Training adds one backward kernel; the forward's saved amax mask fuses
+        # into the reduction, as with static shapes.
+        expected_kernels = 1 + int(training)
         shapes = (
             ((6, 10, 32), (4, 15)),
             ((8, 15, 48), (5, 24)),
@@ -3099,6 +3127,47 @@ class TestDynamicGroupNormFusion(TestCase):
             else:
                 actual = compiled(x, weight, bias)
             self.assertEqual(actual, fn(x, weight, bias), atol=1e-4, rtol=1e-4)
+        self.assertEqual(counter.frame_count, 1)
+
+    @config.patch(force_disable_caches=True)
+    def test_group_norm_silu_dynamic_channels(self, device):
+        if torch.device(device).type == "cpu":
+            self.skipTest("Kernel-count regression is for SIMD GPU backends")
+
+        def fn(x, weight, bias):
+            return F.silu(F.group_norm(x, 4, weight, bias))
+
+        def kernel_count(codes):
+            markers = ("= async_compile.metal(", "= async_compile.triton(")
+            return sum(code.count(m) for code in codes for m in markers)
+
+        def inputs(shape):
+            channels = shape[1]
+            weight = torch.randn(channels, device=device, requires_grad=True)
+            bias = torch.randn(channels, device=device, requires_grad=True)
+            return torch.randn(shape, device=device, requires_grad=True), weight, bias
+
+        def forward_backward(f, args):
+            out = f(*args)
+            return out, torch.autograd.grad(out, args, torch.ones_like(out))
+
+        args = inputs((2, 8, 5, 6))
+        torch._dynamo.reset()
+        static = torch.compile(fn, dynamic=False)
+        _, static_codes = run_and_get_code(forward_backward, static, args)
+
+        torch._dynamo.reset()
+        counter = CompileCounterWithBackend("inductor")
+        # mark_dynamic on channels conflicts with group_norm's Mod(C, 4) guard.
+        compiled = torch.compile(fn, backend=counter, dynamic=True)
+        for index, shape in enumerate(((2, 8, 5, 6), (3, 12, 7, 3), (4, 20, 4, 9))):
+            args = inputs(shape)
+            if index == 0:
+                actual, codes = run_and_get_code(forward_backward, compiled, args)
+                self.assertEqual(kernel_count(codes), kernel_count(static_codes))
+            else:
+                actual = forward_backward(compiled, args)
+            self.assertEqual(actual, forward_backward(fn, args), atol=1e-3, rtol=1e-3)
         self.assertEqual(counter.frame_count, 1)
 
 

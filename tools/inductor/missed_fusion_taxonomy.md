@@ -107,6 +107,20 @@ fusion and tiling extent comparison goes through:
   `(q*d + r)//d` splits to `q + r//d` for a positive symbolic `d`. Before,
   symbolic iteration extents were treated as unbounded. Static shapes get this
   from concrete bounds.
+- Memory dependency matching (`_same_index_with_prefix_size`): indices are
+  compared term by term over the loop variables, each coefficient through
+  `statically_known_equals`, so `d0*s94 + d1` matches `d0*((s27*s77)//s17) +
+  d1` under the reshape guard. Whole-expression `Eq` does not find this: the
+  axiom lookup only matches whole sides.
+- Divisible symbols (subtype A2, canonical form): a symbol `s` with a recorded
+  `Mod(s, k) == 0` can appear both as `s` and as `s//k` (group_norm's channels
+  and channels per group). `SizeVarAllocator._divisible_symbol_forms` rewrites
+  `s` as `k*(s//k)`; `statically_known_equals` uses it as a last resort, and
+  `_simplify_with_ranges` keeps the rewritten result only if it has fewer
+  floor/mod terms (mapping back to `s` afterwards). `ShapeEnv.simplify` folds
+  `k*(s//k)` back into `s`, so the rewritten pass skips it.
+  `statically_known_multiple_of` cancels symbolic denominators to an integer
+  one (`s0*s1*s2 / (4*s2)` -> `s0*s1/4`) so the same facts apply.
 
 Newly covered, each matching the static-shape kernel count:
 
@@ -120,6 +134,13 @@ Newly covered, each matching the static-shape kernel count:
   scheduler reindexes the epilogue onto the statistics reduction; the index
   simplification above makes the reindexed accesses contiguous, so the
   coalescing check no longer rolls the reindex back.
+- GroupNorm + SiLU with a dynamic channel count, forward and backward
+  (`test_group_norm_silu_dynamic_channels`: 6 kernels before, 5 now, the same
+  as static).
+- The training forward of `TestParallelReductionFusion` (2 kernels before, 1
+  now, the same as static): the saved `x == amax` mask reads the amax with a
+  differently written stride, which the term-by-term index match accepts, and
+  the splitter now lets a range consume a group remainder it provably equals.
 
 Validation (MPS, local source build) of the latest change:
 `test_shape_relation_fusion`, `test_general_shape_fusion`,
@@ -132,6 +153,12 @@ CUDA/Triton and were not run.
 Lesson for future changes: any code that divides one extent by another, or
 compares them with `==`, assumes a single symbolic form. Route it through
 `statically_known_equals` before allowing fact-proven fusion to reach it.
+New facts used in fusion decisions must also hold at codegen, which re-splits
+every node onto the final kernel groups: proving an index match with
+divisibility facts once crashed there (`CantSplit` on `s0*s27*s53*s77` over
+`4*s77`) until `statically_known_multiple_of` used the same facts. Check
+fusion changes with a forward+backward run over several shapes, not only
+kernel counts.
 
 Follow-ups, checked with a static-vs-dynamic kernel-count harness (MPS and
 CPU; `agent_space/diff_static_dynamic.py`, not committed):
@@ -145,17 +172,7 @@ CPU; `agent_space/diff_static_dynamic.py`, not committed):
   extern call, so this needs CUDA.
 - Remaining structural `==` size checks elsewhere: audit only when the
   harness finds a gap; most turned out not to block any case.
-- Open: GroupNorm with a dynamic channel count. After reindexing, the
-  statistics read is `4*((...)//(s27*s53)) + ModularIndexing(...)//(s27//4)`;
-  proving it equals the row index needs `s27` rewritten as `4*(s27//4)` from
-  `Mod(s27, 4) == 0`, i.e. a canonical form for symbols with divisibility
-  facts. The branch simplifier only cancels the other way.
-- Open: `x.sum(-1)` plus `x.reshape(...).amax(-1)` in training
-  (`TestParallelReductionFusion`). The splitter and index-simplification
-  changes cut the backward to 1 kernel (static: 1) and the static forward from
-  2 to 1, but the dynamic forward stays at 2: the saved `x == amax` mask (a
-  pointwise node over the full input that reads the amax through the reshape)
-  is not fused into the reduction. Not yet investigated.
+- Every harness case now matches static on MPS and CPU.
 
 ### B: speculate on blocked fusion checks (deferred)
 
