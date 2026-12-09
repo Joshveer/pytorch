@@ -114,11 +114,15 @@ class MemoryDep(Dep):
             )
 
         # ignore broadcast for now since broadcast causes extra 0 strides
-        # which makes it hard to decide the correct loop orders.
-        if self.num_vars != len(self.index.free_symbols):
-            return None
-        if other.num_vars != len(other.index.free_symbols):
-            return None
+        # which makes it hard to decide the correct loop orders. Size symbols
+        # such as s0 in d0 + s0*d1 are not loop variables and do not count;
+        # indirect indexing is still skipped.
+        for dep in (self, other):
+            symbols = dep.index.free_symbols
+            if not OrderedSet(dep.var_names).issubset(symbols):
+                return None
+            if any(symbol_is_type(s, (SymT.TMP, SymT.INDIRECT)) for s in symbols):
+                return None
 
         # bail out if any size is 0 or 1
         # For size == 0, it's an empty tensor, any strides for that dimension

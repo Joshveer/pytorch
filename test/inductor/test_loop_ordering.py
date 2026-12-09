@@ -1343,6 +1343,26 @@ class LoopOrderingTest(TestCase):
             optf = torch.compile(f)
             print(f"ms={do_bench(lambda: optf(x))}")
 
+    @parametrize("training", (False, True))
+    def test_outer_dimension_reduction_epilogue_dynamic(self, training):
+        """A size symbol in a stride, as in d0 + s0*d1, is not a broadcast."""
+
+        def f(x, y):
+            return x.amax(0, keepdim=True) * y
+
+        counts = []
+        for dynamic in (False, True):
+            torch._dynamo.reset()
+            metrics.reset()
+            x, y = (torch.randn(32, 7, requires_grad=training) for _ in range(2))
+            out = torch.compile(f, dynamic=dynamic)(x, y)
+            self.assertEqual(out, f(x, y))
+            if training:
+                grads = torch.autograd.grad(out.sum(), (x, y))
+                self.assertEqual(grads, torch.autograd.grad(f(x, y).sum(), (x, y)))
+            counts.append(metrics.generated_kernel_count)
+        self.assertEqual(counts[0], counts[1])
+
     # Disable split reduction to make it easier to calculate the expected
     # number of bytes accessed. In this case, split reduction does not
     # help perf much.
