@@ -1,13 +1,14 @@
 # Taxonomy of missed fusion under dynamic shapes
 
 This file classifies every fix on the `cse583/shape-relation-fusion` branch and
-tracks the effort to replace case-by-case fixes with general mechanisms.
+records the general mechanisms that replaced case-by-case fixes.
 
 **For agents:** when you add a fix, add a row to the matching table (or a new
-subtype, with its reason), and update "Generalization status" if the fix
-extends or bypasses a general mechanism. Keep each row to one line. Do not
-claim a case is a gap specific to dynamic shapes unless its test compares
-against a static-shape compile (see "Open questions").
+subtype, with its reason) and, if it fixes a new case, add it to that
+category's "Covered cases". If the fix extends or bypasses a category's
+general mechanism, update the mechanism description. Keep each row to one
+line. Do not claim a case is a gap specific to dynamic shapes unless its test
+compares against a static-shape compile (see "Open questions").
 
 ## Categories
 
@@ -21,17 +22,125 @@ expressions structurally instead of asking what is known about them.
 
 | Subtype | Fact | Where the gap was | Commits |
 |---|---|---|---|
-| A1 Symbolic simplification | divisibility, bounds, positive quotients | `SizeVarAllocator.simplify` kept `16*T*(C//8)`, symbolic/additive divisors, unit `Max` | 6345ea6, 884f6091, 8cab40f, 54faf83 |
-| A2 Dependency/iteration matching across reshapes | product equality `A*B == C*D` | scheduler dep matching, `can_fuse`, node scheduling | bbcf6db, 2a0daa5, dd58f72, (this change, see below) |
-| A3 Range splitting/tiling | exact quotient, product equality | `SIMDKernel._split_iteration_ranges` raised `CantSplit` | 7381c5c, (this change) |
+| A1 Symbolic simplification | divisibility, bounds, positive quotients | `SizeVarAllocator.simplify` kept `16*T*(C//8)`, symbolic/additive divisors, unit `Max`; `_simplify_with_ranges` left symbolic extents unbounded | 6345ea6, 884f6091, 8cab40f, 54faf83, 2e34687 |
+| A2 Dependency/iteration matching across reshapes | product equality `A*B == C*D` | scheduler dep matching, `can_fuse`, node scheduling | bbcf6db, 2a0daa5, dd58f72, 2e34687, de07e92 |
+| A3 Range splitting/tiling | exact quotient, product equality | `SIMDKernel._split_iteration_ranges` raised `CantSplit` | 7381c5c, 2e34687, de07e92 |
 | A4 FX pattern side conditions | symbolic width equality | cat/split, slice-of-cat, batch-linear matchers required concrete ints or compared SymInts to FX nodes | ec00587, 2d44d6d, c18dc4d, a964bcc, 01d544c (shape keys) |
+| A5 Loop reordering | size symbols in strides are not loop variables | `MemoryDep.decide_loop_order_to_match` read `d0 + s0*d1` as a broadcast | 4d38a65 |
+
+**How A is generalized.** Instead of patching one structural `==` at a time,
+every fusion and tiling extent comparison goes through
+`SizeVarAllocator.statically_known_equals`. ShapeEnv's own reasoning
+(replacements installed by reshape guards, e.g. `s94 -> (s27*s77)//s17`, plus
+exact axioms) already proves the equalities fusion needs; the gap was callers
+using `==`. The comparison sites:
+
+- `codegen/simd.py`: `SIMDScheduling._numels_match` for every numel comparison
+  in `can_fuse`, `generate_node_schedule`'s main-body check, the
+  reduction/reduction `rnumel` check, and `tiling_prevents_reduction_fusion`
+  (via `statically_known_list_equals`). Fact-proven equality also requires
+  each node's ranges to split onto the kernel. `_split_iteration_ranges`
+  splits a flat range exactly onto groups whose product it provably equals,
+  or across `G` and `C//G` when `Mod(C, G) == 0` and `C != G`;
+  `complete_partial_tiling` returns a unit factor when the tiling's product
+  provably equals the kernel numel.
+- `scheduler.py`: reshape dependency matching has no rank limit, scoring
+  recognizes the producer/consumer pair in either order, and
+  `_same_index_with_prefix_size` compares indices term by term over the loop
+  variables (whole-expression `Eq` misses `d0*s94 + d1` vs
+  `d0*((s27*s77)//s17) + d1`: the axiom lookup only matches whole sides).
+- `sizevars.py`: `_simplify_with_ranges` drops a `ModularIndexing` modulus when
+  a linear base's exact maximum is below the period and splits `(q*d + r)//d`
+  to `q + r//d` for positive symbolic `d`. A symbol with a recorded
+  `Mod(s, k) == 0` is also tried as `k*(s//k)` (`_divisible_symbol_forms`), and
+  `statically_known_multiple_of` cancels symbolic denominators so the same
+  facts hold at codegen.
+
+Lesson: any code that divides one extent by another, or compares them with
+`==`, assumes a single symbolic form. Route it through
+`statically_known_equals`, and make sure facts used to decide fusion also hold
+when codegen re-splits every node onto the final kernel groups (a divisibility
+proof once crashed there with `CantSplit`). Check fusion changes with a
+forward+backward run over several shapes, not only kernel counts.
+
+Covered cases, each matching the static-shape kernel count:
+
+- A realized producer feeding a pointwise consumer across a dynamic reshape
+  (`TestReshapeExtentFusion`: 2 kernels before, 1 now).
+- Independent reductions of a permuted input and its reshape
+  (`TestParallelReductionFusion`, `permuted=True`: 2 before, 1 now), and its
+  training forward, where the saved `x == amax` mask reads the amax with a
+  differently written stride (2 before, 1 now).
+- GroupNorm + SiLU with dynamic batch and spatial sizes
+  (`TestDynamicGroupNormFusion`: 2 before, 1 now) and with a dynamic channel
+  count, forward and backward (`test_group_norm_silu_dynamic_channels`: 6
+  before, 5 now).
+- An outer-dimension reduction feeding its epilogue, e.g.
+  `x.amax(0, keepdim=True) * y` in training (forward 2 before, 1 now;
+  backward 4 before, 2 now; `test_outer_dimension_reduction_epilogue_dynamic`).
+  Static fuses it only in the loop-reorder round, which A5 had blocked.
 
 ### B. Speculative fusion (add a guard, keep the unfused fallback)
 
 | Subtype | Guarded fact | Commits |
 |---|---|---|
-| B1 Reduction to broadcast epilogue | trailing widths equal (one conjunction, at most 4 terms) | 6345ea6, 8a2bf40 |
+| B1 Blocked scheduler fusion (was: reduction to broadcast epilogue) | symbol equalities that make two nodes' extents equal (one conjunction, at most 4 terms) | 6345ea6, 8a2bf40, 1d207dc |
 | B2 Horizontal matmul batching | batch-linear operand shapes equal | 01d544c |
+
+**How B1 is generalized.** B1 was a post-grad FX pass that recognized one
+pattern (a tagged reduction followed by pointwise consumers) and guarded
+their trailing widths before lowering. It is replaced by one scheduler step,
+`Scheduler._fuse_speculatively`, run after normal fusion, that applies to any
+fusion blocked only by unproven symbol equalities:
+
+- Candidates: pairs of nodes sharing a buffer (as in `get_possible_fusions`)
+  whose extents (`numel * rnumel`) differ only by backed symbols.
+  `SizeVarAllocator.blocking_symbol_equalities` cancels common factors and
+  pairs the rest by the dimension each symbol was traced from (symbol names
+  are hash-derived, not creation-ordered), e.g. `x[s0, s1, s2]` and
+  `y[s0, s3, s4]` give `{s3: s1, s4: s2}`.
+- Probe: `_can_fuse_impl` runs under `SizeVarAllocator.assume_equal_symbols`,
+  which applies the pairing in `simplify` and `statically_known_true`, so the
+  whole legality check (extents, range splitting, tiling, dependency matching)
+  is decided as it would be after the guard. Loop mutations roll back through
+  `_LoopMutationTracker`; sizevars caches are swapped for the probe, and
+  tiling caches are cleared afterwards.
+- Guard: the pair with the best `score_fusion_memory` is guarded once per graph
+  (`guard_equal_symbols`), and fusion reruns with ordinary checks, so the cost
+  model still decides. The trigger is the undecided comparison, not the hints:
+  unequal-first streams record the negation and fuse after one recompile.
+- Not applied under AOT compilation, without a Dynamo dispatcher, or once the
+  ShapeEnv is frozen. A lazily compiled backward cannot add guards, but it sees
+  the replacement a forward guard installed.
+
+The probe relies on the category A comparison sites: once a guard makes two
+extents equal, only fact-aware checks see it.
+
+Costs: at most one extra recompile per graph when a stream mixes equal and
+unequal sizes (each stream test asserts exactly two graphs). Probing is bounded
+by `max_fusion_buffer_group_pairwise_attempts` per buffer and runs only for
+pairs whose extents differ by symbols.
+
+B2 (horizontal batching of extern matmuls) stays an FX rewrite: the scheduler
+never fuses extern kernels, so this mechanism cannot reach it. It shares the
+`speculation_shape_env` context checks.
+
+Covered cases, each matching the static kernel count forward and backward,
+with equal-first and unequal-first size streams
+(`test_speculated_pattern_matches_static` and the earlier B1 tests):
+
+- A row reduction feeding a broadcast epilogue over another input
+  (`x.amax(-1, keepdim=True) * y`), the original B1 pattern.
+- Full reductions (`y * x.amax()`) and index reductions
+  (`y * x.argmax(-1, keepdim=True)`), which the FX pass refused (its tests
+  listed them as unsupported).
+- A reduction of the other operand (`x / y.sum(-1, keepdim=True)`) and softmax
+  statistics.
+- Sibling reductions over unrelated widths (`x.sum(-1) + y.sum(-1)`,
+  `x.sum() + y.sum()`, middle-axis means), which the FX pass could not see.
+
+Not speculated: leading-axis reductions, slices, and fusions needing more than
+4 equalities (`test_unsupported_patterns_do_not_specialize`).
 
 ### C. Shape-proven removal of a fusion barrier
 
@@ -48,6 +157,11 @@ to MPS and a specific dtype.
 | C4 Crop/select moved before a reduction | in-bounds slice of whole rows | 730563f, 4cce3c6, feed25f, 24ac42a |
 | C5 Integer strength reduction | unit contraction, regular groups, last index | 39ec6aa, 76296f6, a155470, 071e83a |
 
+These depend on op semantics and are fixed case by case. Reduce per-case cost
+with declarative rules (pattern, shape condition, replacement) that reuse the
+shared helpers (`_has_only_layout_insensitive_users`, `_zero_based_mps_iota`,
+fresh-storage clones). Equality saturation is the principled version.
+
 ### D. Enablers and infrastructure
 
 - b6d5540: Metal bounds-check codegen bug exposed by unfold fusion.
@@ -60,150 +174,32 @@ Tag each case on these independent dimensions:
 
 1. Fact kind: symbol equality, product equality, divisibility, exact quotient,
    bounds (nonempty, fits int32), zero stride, tensor contents (iota).
-2. Failure site: sympy simplifier, dependency matcher, backend `can_fuse` or
-   node scheduling, range splitting, FX pattern side condition, lowering.
+2. Failure site: sympy simplifier, dependency matcher, loop reordering,
+   backend `can_fuse` or node scheduling, range splitting, FX pattern side
+   condition, lowering.
 3. Fact provenance: recorded by tracing (view/reshape), user `torch._check`,
    or implied by op semantics.
 4. Cost: none, or a guard plus a possible recompile.
 
-## Generalization status
+## Remaining gaps
 
-### A: one fact-aware extent comparison (in progress)
-
-Most A fixes patched one structural `==` at a time. The general mechanism is a
-single equality check, `SizeVarAllocator.statically_known_equals`, that every
-fusion and tiling extent comparison goes through:
-
-- `sizevars.py`: `statically_known_equals` is unchanged apart from a
-  structural fast path. ShapeEnv's own reasoning (replacements installed by
-  reshape guards, e.g. `s94 -> (s27*s77)//s17`, plus exact axioms) already
-  proves the equalities fusion needs; the gap was callers using `==`. The
-  narrower `known_equal_shape_products` is removed.
-  - An earlier version added product equivalence classes (cancel common
-    factors, transitivity, combine facts). Instrumented runs of the branch
-    suites, `test_indexing`, `test_mps_basic`,
-    `test_torchinductor_dynamic_shapes` and chained/batched reshape cases never
-    needed it, so it was dropped. The patch is kept locally in
-    `agent_space/product_equalities.patch`; revive it only with a case where
-    `statically_known_true` fails.
-- `codegen/simd.py`: `SIMDScheduling._numels_match` is used for every numel
-  comparison in `can_fuse` (reduction/reduction, pointwise/pointwise,
-  pointwise/reduction in both roles). Fact-proven equality also requires each
-  node's ranges to split onto the kernel. `generate_node_schedule` uses the
-  same check. `_split_iteration_ranges` splits a flat range exactly onto two
-  groups whose product it provably equals. `complete_partial_tiling` returns
-  a unit factor when the tiling's product provably equals the kernel numel;
-  dividing differently factored extents otherwise produced a rational
-  leftover (`s27*s77/(s17*s94)`) that `is_size_one_or_false` then guarded on,
-  crashing guard printing.
-- `scheduler.py`: reshape dependency matching has no rank limit, and scoring
-  recognizes the producer/consumer pair in either order.
-- Range splitting also uses divisibility and disequality guards: a size known
-  to be a multiple of a group and known to differ from it is split across two
-  groups (e.g. `C` over `G` and `C//G` when `Mod(C, G) == 0` and `C != G`).
-- Index simplification (`_simplify_with_ranges`, subtype A1): a
-  `ModularIndexing` whose base is linear in the iteration variables loses its
-  modulus when the exact maximum is provably below the period, and
-  `(q*d + r)//d` splits to `q + r//d` for a positive symbolic `d`. Before,
-  symbolic iteration extents were treated as unbounded. Static shapes get this
-  from concrete bounds.
-- Memory dependency matching (`_same_index_with_prefix_size`): indices are
-  compared term by term over the loop variables, each coefficient through
-  `statically_known_equals`, so `d0*s94 + d1` matches `d0*((s27*s77)//s17) +
-  d1` under the reshape guard. Whole-expression `Eq` does not find this: the
-  axiom lookup only matches whole sides.
-- Divisible symbols (subtype A2, canonical form): a symbol `s` with a recorded
-  `Mod(s, k) == 0` can appear both as `s` and as `s//k` (group_norm's channels
-  and channels per group). `SizeVarAllocator._divisible_symbol_forms` rewrites
-  `s` as `k*(s//k)`; `statically_known_equals` uses it as a last resort, and
-  `_simplify_with_ranges` keeps the rewritten result only if it has fewer
-  floor/mod terms (mapping back to `s` afterwards). `ShapeEnv.simplify` folds
-  `k*(s//k)` back into `s`, so the rewritten pass skips it.
-  `statically_known_multiple_of` cancels symbolic denominators to an integer
-  one (`s0*s1*s2 / (4*s2)` -> `s0*s1/4`) so the same facts apply.
-
-Newly covered, each matching the static-shape kernel count:
-
-- A realized producer feeding a pointwise consumer across a dynamic reshape
-  (`TestReshapeExtentFusion`: 2 kernels at branch HEAD, 1 now).
-- Independent reductions of a permuted input and its reshape
-  (`TestParallelReductionFusion`, `permuted=True`: 2 kernels at HEAD, 1 now).
-  The fact-proven reduction path no longer requires a shared row-major read.
-- GroupNorm + SiLU with dynamic batch and spatial sizes, the common diffusion
-  UNet block (`TestDynamicGroupNormFusion`: 2 kernels at HEAD, 1 now). The
-  scheduler reindexes the epilogue onto the statistics reduction; the index
-  simplification above makes the reindexed accesses contiguous, so the
-  coalescing check no longer rolls the reindex back.
-- GroupNorm + SiLU with a dynamic channel count, forward and backward
-  (`test_group_norm_silu_dynamic_channels`: 6 kernels before, 5 now, the same
-  as static).
-- The training forward of `TestParallelReductionFusion` (2 kernels before, 1
-  now, the same as static): the saved `x == amax` mask reads the amax with a
-  differently written stride, which the term-by-term index match accepts, and
-  the splitter now lets a range consume a group remainder it provably equals.
-
-Validation (MPS, local source build) of the latest change:
-`test_shape_relation_fusion`, `test_general_shape_fusion`,
-`test_symbolic_batch_linear`, `test_indexing`, `test_mps_basic`,
-`test_torchinductor_dynamic_shapes` and
-`test_torchinductor_codegen_dynamic_shapes` pass.
-`test_loop_ordering`, `test_mix_order_reduction` and `test_perf` need
-CUDA/Triton and were not run.
-
-Lesson for future changes: any code that divides one extent by another, or
-compares them with `==`, assumes a single symbolic form. Route it through
-`statically_known_equals` before allowing fact-proven fusion to reach it.
-New facts used in fusion decisions must also hold at codegen, which re-splits
-every node onto the final kernel groups: proving an index match with
-divisibility facts once crashed there (`CantSplit` on `s0*s27*s53*s77` over
-`4*s77`) until `statically_known_multiple_of` used the same facts. Check
-fusion changes with a forward+backward run over several shapes, not only
-kernel counts.
-
-Follow-ups, checked with a static-vs-dynamic kernel-count harness (MPS and
-CPU; `agent_space/diff_static_dynamic.py`, not committed):
-
-- Reduction extents (`rnumel`) are still compared with `==`. No case found:
-  reductions of the same rows written as `W` and as a reshape `(c, d)` already
-  match static.
-- CPU (C++) backend `can_fuse`: no case found; every harness case matches
-  static on CPU.
-- Template prologue/epilogue numel checks: untested; MPS lowers matmul to an
-  extern call, so this needs CUDA.
-- Remaining structural `==` size checks elsewhere: audit only when the
-  harness finds a gap; most turned out not to block any case.
-- Every harness case now matches static on MPS and CPU.
-
-### B: speculate on blocked fusion checks (deferred)
-
-Proposed: record `statically_known_*` queries that come back unknown and cause
-a `can_fuse` rejection, rank them by bytes saved, and turn a budgeted few into
-`guard_or_false` guards with the existing fallback. The trigger must be the
-undecided comparison, not the trace-time hints, or unequal-first input streams
-never speculate. Explain how this differs from Dynamo duck shaping.
-
-### C: case by case
-
-These depend on op semantics. Reduce per-case cost with declarative rules
-(pattern, shape condition, replacement) that reuse the shared helpers
-(`_has_only_layout_insensitive_users`, `_zero_based_mps_iota`, fresh-storage
-clones). Equality saturation is the principled version.
-
-## Other dynamic-only differences found along the way
+Every case in the static-vs-dynamic kernel-count harness
+(`agent_space/diff_static_dynamic.py`, not committed) matches static on MPS and
+CPU. Known exceptions and unchecked areas:
 
 - Small reductions are unrolled into pointwise code when their static size is
   at most `unroll_reductions_threshold` (8); a symbolic size never is, so e.g.
   `y.sum()` over 3 elements stays a separate kernel. This is a lowering
   decision, not fusion legality; speculation (category B) could guard on a
   small size.
-
-## General (not dynamic-specific) gaps found along the way
-
-- A realized pointwise producer feeding a reduction across a reshape is not
-  fused even with static shapes: with `loop_ordering_after_fusion`, the
-  producer's loops (e.g. `[6, 10]`) are merged only after fusion and cannot be
-  split onto the reduction's `[4, 15]` tiling. Fixing this needs loop merging
-  (or div/mod re-indexing) before the compatibility check.
+- Template prologue/epilogue numel checks are untested: MPS lowers matmul to an
+  extern call, so this needs CUDA.
+- Not dynamic-specific: a realized pointwise producer feeding a reduction
+  across a reshape is not fused even with static shapes. With
+  `loop_ordering_after_fusion`, the producer's loops (e.g. `[6, 10]`) are
+  merged only after fusion and cannot be split onto the reduction's `[4, 15]`
+  tiling. Fixing this needs loop merging (or div/mod re-indexing) before the
+  compatibility check.
 
 ## Open questions
 
@@ -213,5 +209,7 @@ clones). Equality saturation is the principled version.
   dynamic-shape gaps. Add a static-compile control before reporting them.
 - Prevalence: most C patterns look synthetic; measure how often they occur in
   real model graphs.
-- Many C fixes use profitability thresholds tuned on one Apple M5; CUDA
-  validation is pending for the whole branch.
+- CUDA validation is pending for the whole branch: many C fixes use
+  profitability thresholds tuned on one Apple M5, and `test_loop_ordering`,
+  `test_mix_order_reduction` and `test_perf` (which cover A5 and the fusion
+  heuristics) only run with CUDA/Triton.
