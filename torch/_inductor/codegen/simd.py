@@ -3153,7 +3153,9 @@ class SIMDScheduling(BaseScheduling):
                 return False
 
         if node1.is_reduction() and node2.is_reduction():
-            reduction_can_fuse = rnumel1 == rnumel2 and self._numels_match(
+            reduction_can_fuse = V.graph.sizevars.statically_known_equals(
+                rnumel1, rnumel2
+            ) and self._numels_match(
                 numel1,
                 numel2,
                 (numel1, rnumel1),
@@ -3315,11 +3317,10 @@ class SIMDScheduling(BaseScheduling):
                     config.triton.tiling_prevents_reduction_fusion
                     and not node1.is_template()
                 ):
-                    ordinary_fusion = tuple(
-                        node1.get_tiling(numel1, sympy.S.One).values()
-                    ) in (
-                        (numel1, 1),
-                        (numel2, rnumel2, 1),
+                    tiling = tuple(node1.get_tiling(numel1, sympy.S.One).values())
+                    ordinary_fusion = any(
+                        V.graph.sizevars.statically_known_list_equals(tiling, valid)
+                        for valid in ((numel1, 1), (numel2, rnumel2, 1))
                     )
                     if not ordinary_fusion:
                         why("invalid tiling for reduction")
@@ -3523,7 +3524,7 @@ class SIMDScheduling(BaseScheduling):
 
         def fits_in_main_body(n):
             _, (node_numel, node_rnumel) = n.group
-            if node_rnumel == rnumel:
+            if sv.statically_known_equals(node_rnumel, rnumel):
                 return sv.statically_known_equals(node_numel, numel)
             return node_rnumel == 1 and sv.statically_known_equals(
                 node_numel, numel * rnumel

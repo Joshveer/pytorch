@@ -1,4 +1,5 @@
 # mypy: allow-untyped-defs
+import contextlib
 import dataclasses
 import functools
 import itertools
@@ -308,6 +309,9 @@ class SizeVarAllocator:
         # (inv_precomputed_replacements).
         self.precomputed_replacements: dict[Expr, sympy.Symbol] = {}
         self.inv_precomputed_replacements: dict[sympy.Symbol, Expr] = {}
+        # Symbol equalities assumed while probing a speculative fusion; see
+        # assume_equal_symbols.
+        self._assumed_equal_symbols: dict[sympy.Symbol, sympy.Symbol] | None = None
         # optimization_hint is called with the same expression repeatedly
         # while lowering (on one model, 76k calls over 388 distinct
         # expressions) and each miss runs sympy substitution plus heuristics,
@@ -323,6 +327,8 @@ class SizeVarAllocator:
     def simplify(self, expr: Expr):
         """Simplify a size expression using shape facts already recorded by tracing."""
         expr = sympy.expand(expr).xreplace(self.replacements)
+        if self._assumed_equal_symbols:
+            expr = expr.xreplace(self._assumed_equal_symbols)
         if not expr.has(FloorDiv, Max):
             return expr
 
@@ -728,6 +734,8 @@ class SizeVarAllocator:
         Returns true if an expression is always true (symbolically or via guards),
         false otherwise. Never add guards, or throw data dependent errors.
         """
+        if self._assumed_equal_symbols and isinstance(expr, sympy.Basic):
+            expr = expr.xreplace(self._assumed_equal_symbols)
         return statically_known_true(self.shape_env, expr)
 
     def statically_known_equals(self, left: Expr | int, right: Expr | int) -> bool:
@@ -752,6 +760,58 @@ class SizeVarAllocator:
         diff = sympy.sympify(left - right)
         forms = self._divisible_symbol_forms(diff)
         return bool(forms) and sympy.expand(diff.xreplace(forms)) == 0
+
+    @contextlib.contextmanager
+    def assume_equal_symbols(self, equalities: dict[sympy.Symbol, sympy.Symbol]):
+        """Simplify and decide as if each key equals its value, without a guard.
+
+        Only for probing whether a fusion would be legal under a guard not yet
+        added. Simplification caches filled inside are dropped on exit; callers
+        must drop their own caches of anything decided inside.
+        """
+        saved = (self.stride_vars, self.simplify_with_ranges, self._simplify_loops)
+        self._assumed_equal_symbols = equalities
+        self.stride_vars = self.make_stride_vars_cache()
+        self.simplify_with_ranges = self.make_simplify_with_ranges_cache()
+        self._simplify_loops = self.make_simplify_loops_cache()
+        try:
+            yield
+        finally:
+            self._assumed_equal_symbols = None
+            self.stride_vars, self.simplify_with_ranges, self._simplify_loops = saved
+
+    def blocking_symbol_equalities(
+        self, left: Expr, right: Expr, max_pairs: int
+    ) -> dict[sympy.Symbol, sympy.Symbol] | None:
+        """Equalities of backed symbols that would make extents left and right equal.
+
+        Common factors cancel and the remaining symbols pair up by the
+        dimension they were traced from, e.g. x[s0, s1, s2] and y[s0, s3, s4]
+        give {s3: s1, s4: s2}. The pairing is only a candidate for a probe and
+        a guard, never a fact.
+        """
+
+        def traced_dimension(symbol):
+            source = self.shape_env.var_to_sources.get(symbol, [None])[0]
+            index = getattr(source, "idx", None)
+            return (-1 if index is None else index, symbol.name)
+
+        ratio = sympy.cancel(self.simplify(left) / self.simplify(right))
+        sides = []
+        for side in sympy.fraction(ratio):
+            coefficient, factors = side.as_coeff_mul()
+            if coefficient != 1 or not all(
+                isinstance(f, sympy.Symbol) and f in self.backed_var_to_val
+                for f in factors
+            ):
+                return None
+            sides.append(sorted(factors, key=traced_dimension))
+        kept, replaced = sides
+        if not 0 < len(kept) == len(replaced) <= max_pairs or any(
+            self.statically_known_true(sympy.Ne(a, b)) for a, b in zip(kept, replaced)
+        ):
+            return None
+        return dict(zip(replaced, kept))
 
     def _divisible_symbol_forms(self, expr: Expr) -> dict[sympy.Symbol, Expr]:
         """Map each symbol s in expr with a recorded Mod(s, k) == 0 to k*(s//k).

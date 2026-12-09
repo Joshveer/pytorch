@@ -31,6 +31,18 @@ def reduction_epilogue(x, y, kind, dims):
     return y * (reduced + 0.1)
 
 
+# Fusions that static shapes find but that, with unrelated dynamic sizes, only
+# the scheduler's speculative equality guard can enable.
+SPECULATED_PATTERNS = {
+    "full_reduction": lambda x, y: y * x.amax(),
+    "argmax": lambda x, y: y * x.argmax(-1, keepdim=True),
+    "normalize_other": lambda x, y: x / y.sum(-1, keepdim=True),
+    "softmax_max": lambda x, y: y * torch.softmax(x, -1).amax(-1, keepdim=True),
+    "sibling_row_sums": lambda x, y: x.sum(-1) + y.sum(-1),
+    "sibling_full_sums": lambda x, y: x.sum() + y.sum(),
+}
+
+
 class TestGeneralShapeFusion(TestCase):
     hw_classification = HardwareClassification.ACCELERATOR
 
@@ -57,8 +69,8 @@ class TestGeneralShapeFusion(TestCase):
         if training:
             weight = torch.randn_like(actual)
             self.assertEqual(
-                torch.autograd.grad(actual, inputs, weight),
-                torch.autograd.grad(expected, inputs, weight),
+                torch.autograd.grad(actual, inputs, weight, allow_unused=True),
+                torch.autograd.grad(expected, inputs, weight, allow_unused=True),
                 atol=3e-4,
                 rtol=3e-4,
             )
@@ -123,7 +135,35 @@ class TestGeneralShapeFusion(TestCase):
             shapes[0], shapes[1] = shapes[1], shapes[0]
         self.check_stream(device, fn, shapes, training, False)
 
-    def check_stream(self, device, fn, shapes, training, strided):
+    @parametrize("kind", SPECULATED_PATTERNS)
+    @parametrize("training", [False, True])
+    @parametrize("unequal_first", [False, True])
+    def test_speculated_pattern_matches_static(
+        self, device, kind, training, unequal_first
+    ):
+        fn = SPECULATED_PATTERNS[kind]
+
+        def kernel_counts(dynamic):
+            torch._dynamo.reset()
+            inputs = self.make_inputs(
+                device, [(17, 64), (17, 64)], training, dynamic=dynamic
+            )
+            codes = []
+            with patch.object(GraphLowering, "save_output_code", codes.append):
+                compiled = torch.compile(fn, dynamic=dynamic)
+                self.check_result(fn, compiled, inputs, training)
+            return [c.count("= async_compile.metal(") for c in codes]
+
+        with config.patch(force_disable_caches=True, guarded_shape_fusion=True):
+            static, dynamic = kernel_counts(False), kernel_counts(True)
+        if torch.device(device).type == "mps":
+            self.assertEqual(dynamic, static)
+        shapes = [((17, 64), (17, 64)), ((17, 48), (17, 80)), ((19, 72), (19, 56))]
+        if unequal_first:
+            shapes[0], shapes[1] = shapes[1], shapes[0]
+        self.check_stream(device, fn, shapes, training, False, check_counts=False)
+
+    def check_stream(self, device, fn, shapes, training, strided, check_counts=True):
         torch._dynamo.reset()
         graphs = []
 
@@ -138,7 +178,7 @@ class TestGeneralShapeFusion(TestCase):
                 codes = []
                 with patch.object(GraphLowering, "save_output_code", codes.append):
                     self.check_result(fn, compiled, inputs, training)
-                if codes and torch.device(device).type == "mps":
+                if check_counts and codes and torch.device(device).type == "mps":
                     self.assertEqual(
                         codes[0].count("= async_compile.metal("),
                         1 if pair[0] == pair[1] else 2,
@@ -156,15 +196,11 @@ class TestGeneralShapeFusion(TestCase):
         with config.patch(force_disable_caches=True, guarded_shape_fusion=True):
             self.check_result(fn, torch.compile(fn, fullgraph=True), inputs, True)
 
-    @parametrize("kind", ["leading_axis", "all_axes", "indices", "slice", "budget"])
+    @parametrize("kind", ["leading_axis", "slice", "budget"])
     def test_unsupported_patterns_do_not_specialize(self, device, kind):
         def fn(x, y):
             if kind == "leading_axis":
                 return y * x.amax(0, keepdim=True)
-            if kind == "all_axes":
-                return y * x.amax()
-            if kind == "indices":
-                return y * x.argmax(-1, keepdim=True)
             if kind == "slice":
                 return y * x[:, :1]
             return y * x.amax(tuple(range(1, x.ndim)), keepdim=True)

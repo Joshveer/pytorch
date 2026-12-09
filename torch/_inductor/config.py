@@ -336,8 +336,9 @@ epilogue_fusion_user_defined_triton_kernel = False
 # enable pattern match+replace optimizations
 pattern_matcher = True
 
-# Bound speculative reduction fusion to one joint backed shape guard per graph.
-# Dynamo retains an unequal-shape fallback through its normal guard cache.
+# When fusion is blocked only by backed sizes not known to be equal, guard the
+# best such fusion (one per graph) on their equality. Dynamo retains the
+# unequal-shape fallback through its normal guard cache.
 guarded_shape_fusion = True
 
 # set to True to enable the back-to-back GEMM pass

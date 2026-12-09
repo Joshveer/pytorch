@@ -1,5 +1,9 @@
 # Generalizing guarded shape fusion
 
+> Superseded: the `guard_reduction_shape_equality` pass described here was
+> replaced by the scheduler's speculative fusion step. See "How B1 is
+> generalized" in `missed_fusion_taxonomy.md`.
+
 This extends the shared shape-guard machinery to more reduction operations.
 It removes the mean/sum name list from candidate discovery; it does not implement
 arbitrary operation fusion or change the scheduler's fusion legality rules.

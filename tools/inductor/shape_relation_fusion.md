@@ -1,5 +1,9 @@
 # Dynamic-shape fusion project: local implementation
 
+> Superseded: the `guard_reduction_shape_equality` pass described here was
+> replaced by the scheduler's speculative fusion step. See "How B1 is
+> generalized" in `missed_fusion_taxonomy.md`.
+
 This branch addresses two cases from
 [CyrusD123/inductor-dynamic-fusion](https://github.com/CyrusD123/inductor-dynamic-fusion)
 at `275f764ee84812a8db53ff93e915577f9b97b2bc`. Workloads do not need an added

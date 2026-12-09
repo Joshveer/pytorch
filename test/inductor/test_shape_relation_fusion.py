@@ -14,9 +14,7 @@ from torch._guards import compile_context, CompileContext, tracing, TracingConte
 from torch._inductor import config
 from torch._inductor.codegen.simd import CantSplit, SIMDKernel, SIMDScheduling
 from torch._inductor.dependencies import MemoryDep
-from torch._inductor.fx_passes.shape_relation_fusion import (
-    guard_reduction_shape_equality,
-)
+from torch._inductor.fx_passes.shape_relation_fusion import guard_equal_symbols
 from torch._inductor.graph import GraphLowering
 from torch._inductor.sizevars import SizeVarAllocator
 from torch._inductor.tiling_utils import get_pw_red_splits
@@ -3304,29 +3302,12 @@ class TestEqualityGuardPolicy(TestCase):
             ("right", 96 if scenario == "unequal" else 128),
         ]:
             if scenario == "unbacked":
-                width = env.create_unbacked_symint()
-                env.constrain_symbol_range(width.node.expr, 2, 1024)
+                width = env.create_unbacked_symint().node.expr
+                env.constrain_symbol_range(width, 2, 1024)
             else:
                 source = LocalSource(name)
-                expr = env.create_symbol(value, source, dynamic_dim=DimDynamic.DYNAMIC)
-                width = env.create_symintnode(expr, hint=value)
+                width = env.create_symbol(value, source, dynamic_dim=DimDynamic.DYNAMIC)
             widths.append(width)
-        fake_mode = FakeTensorMode(shape_env=env)
-        with fake_mode:
-            x_value = torch.empty(17, widths[0], device="mps")
-            y_value = torch.empty(17, widths[1], device="mps")
-            reduced_value = x_value.mean(-1, keepdim=True)
-            result_value = y_value * reduced_value
-        graph = torch.fx.Graph()
-        x = graph.placeholder("x")
-        x.meta["val"] = x_value
-        y = graph.placeholder("y")
-        y.meta["val"] = y_value
-        reduction = graph.call_function(torch.ops.aten.mean.dim, (x, [-1], True))
-        reduction.meta["val"] = reduced_value
-        result = graph.call_function(torch.ops.aten.mul.Tensor, (y, reduction))
-        result.meta["val"] = result_value
-        graph.output(result)
         if scenario == "frozen":
             env.freeze()
         before = len(env.guards)
@@ -3335,15 +3316,14 @@ class TestEqualityGuardPolicy(TestCase):
             compile_context(
                 None if scenario == "no_dispatcher" else CompileContext(None)
             ),
-            tracing(TracingContext(fake_mode)),
+            tracing(TracingContext(FakeTensorMode(shape_env=env))),
         ):
-            guard_reduction_shape_equality(graph)
+            accepted = guard_equal_symbols({widths[1]: widths[0]})
+        self.assertEqual(accepted, scenario == "equal")
         self.assertEqual(
             len(env.guards) - before, int(scenario in ("equal", "unequal"))
         )
-        self.assertEqual(
-            widths[0].node.expr == widths[1].node.expr, scenario == "equal"
-        )
+        self.assertEqual(env.replace(widths[1]) == widths[0], scenario == "equal")
 
 
 # Workloads from CyrusD123/inductor-dynamic-fusion, commit 275f764.

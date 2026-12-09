@@ -6237,6 +6237,7 @@ class Scheduler:
         self._populate_mempool_assignments()
 
         self.nodes = self.fuse_nodes(self.nodes)
+        self.nodes = self._fuse_speculatively(self.nodes)
         if config._post_fusion_custom_pass is not None:
             self.nodes = config._post_fusion_custom_pass(self.nodes)
 
@@ -10417,6 +10418,86 @@ class Scheduler:
                 refresh_group_node_dependencies(pw_node)
 
         return True
+
+    def _fuse_speculatively(
+        self, nodes: list[BaseSchedulerNode]
+    ) -> list[BaseSchedulerNode]:
+        """Guard the best fusion that only unproven symbol equalities block.
+
+        E.g. a row reduction of x[s0, s1] feeding an epilogue over y[s0, s2]
+        fails can_fuse only because s1 == s2 is unknown. Each pair sharing a
+        buffer whose extents differ by such symbols is probed with
+        statically_known_equals assuming them equal; the pair with the best
+        memory score is guarded on them and fusion reruns. Dynamo keeps the
+        unfused graph as the fallback for inputs failing the guard.
+        """
+        from .fx_passes.shape_relation_fusion import (
+            guard_equal_symbols,
+            speculation_shape_env,
+        )
+
+        if (
+            not config.guarded_shape_fusion
+            or speculation_shape_env() is not V.graph.sizevars.shape_env
+        ):
+            return nodes
+
+        def extent(node: BaseSchedulerNode) -> sympy.Expr | None:
+            if node.is_template() or node.is_foreach() or self.unfusable_node(node):
+                return None
+            sizes = node.group[1]
+            if not all(isinstance(size, sympy.Expr) for size in sizes):
+                return None
+            return sympy_product(sizes)
+
+        users = defaultdict(list)
+        for node in nodes:
+            for name in node.used_buffer_names():
+                users[name].append(node)
+        sizevars = V.graph.sizevars
+        best, best_score, probed = None, 0, False
+        seen = OrderedSet[tuple[BaseSchedulerNode, BaseSchedulerNode]]()
+        limit = config.max_fusion_buffer_group_pairwise_attempts
+        for group in users.values():
+            for i, node1 in enumerate(group):
+                for node2 in group[i + 1 : i + 1 + limit]:
+                    if (node1, node2) in seen:
+                        continue
+                    seen.add((node1, node2))
+                    extent1, extent2 = extent(node1), extent(node2)
+                    if extent1 is None or extent2 is None:
+                        continue
+                    equalities = sizevars.blocking_symbol_equalities(
+                        extent1, extent2, max_pairs=4
+                    )
+                    if equalities is None:
+                        continue
+                    probed = True
+                    tracker = _LoopMutationTracker((node1, node2))
+                    self._loop_mutation_trackers.append(tracker)
+                    try:
+                        with sizevars.assume_equal_symbols(equalities):
+                            fusable = self._can_fuse_impl(node1, node2)
+                    finally:
+                        self._loop_mutation_trackers.pop()
+                        tracker.finish(rollback=True)
+                    score = fusable and self.score_fusion_memory(node1, node2)
+                    if score > best_score:
+                        best, best_score = equalities, score
+        if probed:
+            # Probes may have cached tilings that hold only under the assumption.
+            from .codegen.simd import SIMDScheduling
+
+            SIMDScheduling.candidate_tilings.cache_clear()
+            self._tiling_memory_cache.clear()
+            for node in nodes:
+                for leaf in node.get_nodes():
+                    # pyrefly: ignore [missing-attribute]
+                    leaf.get_tiling.clear_cache(leaf)
+        if best is None or not guard_equal_symbols(best):
+            return nodes
+        fusion_log.debug("speculatively fusing under %s", best)
+        return self.fuse_nodes(nodes)
 
     def unfusable_node(self, node: BaseSchedulerNode) -> bool:
         """
