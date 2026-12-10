@@ -135,6 +135,21 @@ class TestGeneralShapeFusion(TestCase):
             shapes[0], shapes[1] = shapes[1], shapes[0]
         self.check_stream(device, fn, shapes, training, False)
 
+    def test_competing_product_reduction_guards(self, device):
+        def fn(a, b, c, d):
+            return reduction_epilogue(a, b, "prod", (-1,)), reduction_epilogue(
+                c, d, "prod", (-1,)
+            )
+
+        torch._dynamo.reset()
+        with config.patch(force_disable_caches=True, guarded_shape_fusion=True):
+            compiled = torch.compile(fn, fullgraph=True)
+            for b_width, d_width in ((64, 48), (64, 96), (80, 48), (80, 96), (64, 48)):
+                inputs = self.make_inputs(
+                    device, [(17, 64), (17, b_width), (23, 48), (23, d_width)]
+                )
+                self.assertEqual(compiled(*inputs), fn(*inputs), atol=1e-4, rtol=1e-4)
+
     @parametrize("kind", SPECULATED_PATTERNS)
     @parametrize("training", [False, True])
     @parametrize("unequal_first", [False, True])

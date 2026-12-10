@@ -203,6 +203,12 @@ CPU. Known exceptions and unchecked areas:
 
 ## Open questions
 
+- B1 chooses one candidate per graph. With two independent product reductions,
+  each feeding a broadcast over a different input, which width equality is most
+  profitable to guard? `test_competing_product_reduction_guards` checks results
+  across all four combinations of matching and mismatching widths. Comparing
+  warm execution time with each guard forced separately is still open.
+
 - Category C tests only check dynamic-shape kernel counts. Several patterns
   (e.g. `bincount(arange(n))`, `sort(arange(n))`) are probably also missed with
   static shapes, which would make them general algebraic simplifications, not
