@@ -99,8 +99,9 @@ env -u PYTHONPATH TORCHINDUCTOR_COMPILE_THREADS=1 \
 
 If CPU generated kernels need an OpenMP loader path, set `DYLD_LIBRARY_PATH`
 for that test process to the directory containing the installed `libomp.dylib`.
-`tools/inductor/shape_relation_local_test.py` remains an optional overlay helper
-for older installed runtimes; it is not how the native validation above ran.
+`tools/inductor/shape_relation_local_test.py` runs the same suite and forwards test
+arguments such as `-k test_nested_probe`. It requires an editable build of this
+checkout so that the scheduler, lowering, and backend changes are tested together.
 
 ## XSA reproduction repair
 

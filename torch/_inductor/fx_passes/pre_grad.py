@@ -335,12 +335,24 @@ def _resolve_pre_grad_fusion_options(
     return resolved
 
 
-def fold_integer_scan_difference(graph):
-    for diff in list(graph.nodes):
+def _replace_with_contiguous_copy(
+    result: torch.fx.Node, source: torch.fx.Node, *, before: torch.fx.Node
+) -> None:
+    """Preserve fresh storage and snapshot the source before the original read."""
+    graph = result.graph
+    with graph.inserting_before(before):
+        copied = graph.call_function(
+            torch.clone, (source,), {"memory_format": torch.contiguous_format}
+        )
+        copied.meta.update(result.meta)
+    result.replace_all_uses_with(copied)
+    graph.erase_node(result)
+
+
+def fold_integer_scan_difference(graph: torch.fx.Graph) -> None:
+    for diff in graph.find_nodes(op="call_function", target=torch.diff):
         if (
-            diff.op != "call_function"
-            or diff.target is not torch.diff
-            or len(diff.args) != 1
+            len(diff.args) != 1
             or len(diff.kwargs) != 2
             or "prepend" not in diff.kwargs
             or diff.kwargs.get("dim") != -1
@@ -393,15 +405,7 @@ def fold_integer_scan_difference(graph):
             and statically_known_true(width > 0)
         ):
             continue
-        # The scan snapshots the source here. Preserve the fresh result
-        # and keep the snapshot at the same point in the graph.
-        with graph.inserting_before(scan):
-            copied = graph.call_function(
-                torch.clone, (source,), {"memory_format": torch.contiguous_format}
-            )
-            copied.meta.update(diff.meta)
-        diff.replace_all_uses_with(copied)
-        graph.erase_node(diff)
+        _replace_with_contiguous_copy(diff, source, before=scan)
         graph.erase_node(scan)
         if not leading.users:
             graph.erase_node(leading)
@@ -463,13 +467,7 @@ def fold_pixel_round_trips(graph: torch.fx.Graph) -> None:
             continue
         if not statically_known_true(sym_eq(b.stride(), (c * h * w, h * w, w, 1))):
             continue
-        with graph.inserting_before(outer):
-            copied = graph.call_function(
-                torch.clone, (source,), {"memory_format": torch.contiguous_format}
-            )
-            copied.meta.update(outer.meta)
-        outer.replace_all_uses_with(copied)
-        graph.erase_node(outer)
+        _replace_with_contiguous_copy(outer, source, before=inner)
         graph.erase_node(inner)
 
 
@@ -518,23 +516,12 @@ def fold_same_size_nearest(graph: torch.fx.Graph) -> None:
             and statically_known_true(sym_eq(y.stride(), (channels * width, width, 1)))
         ):
             continue
-        with graph.inserting_before(node):
-            result = graph.call_function(
-                torch.clone, (source,), {"memory_format": torch.contiguous_format}
-            )
-            result.meta.update(node.meta)
-        node.replace_all_uses_with(result)
-        graph.erase_node(node)
+        _replace_with_contiguous_copy(node, source, before=node)
 
 
 def move_layer_norm_crop(graph: torch.fx.Graph) -> None:
     for crop in graph.find_nodes(op="call_function", target=operator.getitem):
-        if (
-            crop.op != "call_function"
-            or crop.target is not operator.getitem
-            or len(crop.args) != 2
-            or crop.kwargs
-        ):
+        if len(crop.args) != 2 or crop.kwargs:
             continue
         norm, key = crop.args
         if not (

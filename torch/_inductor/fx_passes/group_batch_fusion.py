@@ -214,7 +214,7 @@ class PostGradBatchLinearFusion(BatchFusion):
         )
 
     def match(self, node: torch.fx.Node) -> tuple[Any, ...] | None:
-        if CallFunctionVarArgs(aten.mm).match(node):
+        if CallFunctionVarArgs(aten.mm.default).match(node):
             input_m, weight_m = node.args
             bias_m = None
 
@@ -223,6 +223,12 @@ class PostGradBatchLinearFusion(BatchFusion):
         ) and self._addmm_node_can_be_fused(node):
             bias_m, input_m, weight_m = node.args
         else:
+            return None
+        # Selecting a batch slice changes the storage offset even when the
+        # dimensions are provably equal. A raw storage user can observe it.
+        if any(
+            _is_mutable_node(user.target) for user in node.users
+        ) or BatchLinearLHSFusion._reaches_raw_storage_op(node):
             return None
         # get the user of the node
         if self.graph_search_options.get("fuse_nodes_with_same_users", False):
@@ -274,10 +280,6 @@ class PostGradBatchLinearFusion(BatchFusion):
             torch.float16,
             torch.bfloat16,
         ):
-            return None
-        if any(
-            _is_mutable_node(user.target) for user in node.users
-        ) or BatchLinearLHSFusion._reaches_raw_storage_op(node):
             return None
         # Do not turn a marked dynamic dimension into a constant specialization.
         # Constants must already match; symbolic positions must align.

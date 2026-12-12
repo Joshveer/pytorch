@@ -268,6 +268,11 @@ def main():
         raise FileExistsError(args.output)
     if args.rounds < 2 or args.rounds % 2:
         raise ValueError("Use a positive even number of rounds, at least two")
+    if not hasattr(shape_relation_fusion, "guard_reduction_shape_equality"):
+        raise RuntimeError(
+            "This benchmark compares the historical post-grad reduction passes. "
+            "Use revision 8a2bf40 to reproduce the recorded comparison."
+        )
     old_pass, source = original_pass()
     cases = specs()
     if args.only:

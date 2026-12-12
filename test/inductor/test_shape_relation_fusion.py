@@ -1,4 +1,5 @@
 # Owner(s): ["module: inductor"]
+import re
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -37,8 +38,51 @@ from torch.utils._sympy.functions import FloorDiv, Max, Mod, ModularIndexing
 from torch.utils._sympy.value_ranges import ValueRanges
 
 
+def _metal_definitions(codes: list[str]) -> int:
+    return sum(code.count("= async_compile.metal(") for code in codes)
+
+
+def _metal_launches(codes: list[str]) -> int:
+    # Multiple calls can share a single compiled Metal definition.
+    return sum(
+        len(re.findall(r"^[ \t]*generated_kernel_\d+\(", code, re.MULTILINE))
+        for code in codes
+    )
+
+
 class TestShapeRelationSimplify(TestCase):
     hw_classification = HardwareClassification.GENERIC
+
+    def test_nested_probe_restores_assumptions(self):
+        sizes = SizeVarAllocator(ShapeEnv())
+        a, b, c, d = sympy.symbols("s0:4", integer=True, positive=True)
+        with sizes.assume_equal_symbols({a: b}):
+            self.assertEqual(sizes.simplify(a), b)
+            with self.assertRaisesRegex(RuntimeError, "probe failed"):
+                with sizes.assume_equal_symbols({c: d}):
+                    self.assertEqual(sizes.simplify(c), d)
+                    raise RuntimeError("probe failed")
+            self.assertEqual(sizes.simplify(a), b)
+        self.assertEqual(sizes.simplify(a), a)
+
+    @config.patch(guarded_shape_fusion=True)
+    def test_speculation_skips_nodes_without_iteration_groups(self):
+        from torch._inductor.scheduler import GroupedSchedulerNode, Scheduler
+
+        sizes = SizeVarAllocator(ShapeEnv())
+        scheduler = Scheduler.__new__(Scheduler)
+        nodes = [GroupedSchedulerNode.__new__(GroupedSchedulerNode) for _ in range(2)]
+        with (
+            V.set_graph_handler(SimpleNamespace(sizevars=sizes)),
+            patch(
+                "torch._inductor.fx_passes.shape_relation_fusion.speculation_shape_env",
+                return_value=sizes.shape_env,
+            ),
+            patch.object(
+                GroupedSchedulerNode, "used_buffer_names", return_value=("input",)
+            ),
+        ):
+            self.assertEqual(scheduler._fuse_speculatively(nodes), nodes)
 
     @parametrize("lower", [0, 2, 4])
     @parametrize("divisible", [False, True])
@@ -361,7 +405,7 @@ class TestSplitHeadFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x, shape)
                 self.assertEqual(
-                    sum(code.count("= async_compile.metal(") for code in codes),
+                    _metal_definitions(codes),
                     expected_kernels,
                 )
             else:
@@ -438,7 +482,7 @@ class TestSplitHeadFusion(TestCase):
             compiled = torch.compile(fn, fullgraph=True)
             actual, codes = run_and_get_code(compiled, x, y)
             self.assertEqual(actual, fn(x, y))
-            self.assertEqual(sum(c.count("= async_compile.metal(") for c in codes), 1)
+            self.assertEqual(_metal_definitions(codes), 1)
 
             # The backward graph may not receive all the outer shape symbols.
             x.requires_grad_()
@@ -499,7 +543,7 @@ class TestDynamicCatSplitFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, *inputs)
                 self.assertEqual(
-                    sum(code.count("= async_compile.metal(") for code in codes),
+                    _metal_definitions(codes),
                     expected_kernels,
                 )
             else:
@@ -551,7 +595,7 @@ class TestDynamicCatSplitFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, *inputs)
                 self.assertEqual(
-                    sum(code.count("= async_compile.metal(") for code in codes),
+                    _metal_definitions(codes),
                     expected_kernels,
                 )
             else:
@@ -584,9 +628,9 @@ class TestDynamicCatSplitFusion(TestCase):
         torch._dynamo.mark_dynamic(y, 1)
         self.assertEqual(torch.compile(fn, fullgraph=True)(x, y), fn(x, y))
 
-    @parametrize("scalar", [False, True])
+    @parametrize("scalar,static", [(False, False), (True, False), (False, True)])
     @config.patch(force_disable_caches=True)
-    def test_layout_sensitive_pointwise_consumer(self, device, scalar):
+    def test_layout_sensitive_pointwise_consumer(self, device, scalar, static):
         def fn(x, y):
             if scalar:
                 torch._check(y.size(1) <= x.size(1))
@@ -596,13 +640,17 @@ class TestDynamicCatSplitFusion(TestCase):
 
         x = torch.linspace(-2, 2, 17 * 31, device=device).reshape(31, 17).T
         y = torch.randn(17, 23, device=device)
-        torch._dynamo.mark_dynamic(x, 1)
-        torch._dynamo.mark_dynamic(y, 1)
-        self.assertEqual(torch.compile(fn, fullgraph=True)(x, y), fn(x, y))
+        if not static:
+            torch._dynamo.mark_dynamic(x, 1)
+            torch._dynamo.mark_dynamic(y, 1)
+        self.assertEqual(
+            torch.compile(fn, fullgraph=True, dynamic=False if static else None)(x, y),
+            fn(x, y),
+        )
 
-    @parametrize("scalar", [False, True])
+    @parametrize("scalar,static", [(False, False), (True, False), (False, True)])
     @config.patch(force_disable_caches=True)
-    def test_escaped_split_views(self, device, scalar):
+    def test_escaped_split_views(self, device, scalar, static):
         def fn(x, y):
             if scalar:
                 torch._check(y.size(1) <= x.size(1))
@@ -612,9 +660,12 @@ class TestDynamicCatSplitFusion(TestCase):
 
         x = torch.randn(31, 17, device=device).T
         y = torch.randn(23, 17, device=device).T
-        torch._dynamo.mark_dynamic(x, 1)
-        torch._dynamo.mark_dynamic(y, 1)
-        actual = torch.compile(fn, fullgraph=True)(x, y)
+        if not static:
+            torch._dynamo.mark_dynamic(x, 1)
+            torch._dynamo.mark_dynamic(y, 1)
+        actual = torch.compile(fn, fullgraph=True, dynamic=False if static else None)(
+            x, y
+        )
         expected = fn(x, y)
         self.assertEqual(actual, expected)
         for out, eager_out in zip(actual[:2], expected[:2]):
@@ -668,14 +719,7 @@ class TestCatSegmentFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, *inputs)
                 self.assertEqual(
-                    sum(
-                        line.lstrip()
-                        .partition("(")[0]
-                        .removeprefix("generated_kernel_")
-                        .isdigit()
-                        for code in codes
-                        for line in code.splitlines()
-                    ),
+                    _metal_launches(codes),
                     expected_launches,
                 )
             else:
@@ -776,7 +820,7 @@ class TestBroadcastExtremaFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x, ref)
                 self.assertEqual(
-                    sum(code.count("= async_compile.metal(") for code in codes),
+                    _metal_definitions(codes),
                     expected_kernels,
                 )
             else:
@@ -856,7 +900,7 @@ class TestBroadcastSumFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x, ref)
                 self.assertEqual(
-                    sum(code.count("= async_compile.metal(") for code in codes),
+                    _metal_definitions(codes),
                     1 if kind == "bounded" else 2,
                 )
             else:
@@ -923,7 +967,7 @@ class TestBroadcastVarianceFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x, ref)
                 self.assertEqual(
-                    sum(code.count("= async_compile.metal(") for code in codes),
+                    _metal_definitions(codes),
                     1 + int(training) + int(kind != "variance"),
                 )
             else:
@@ -999,7 +1043,7 @@ class TestLastIntegerScanFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x, marker)
                 self.assertEqual(
-                    sum(code.count("= async_compile.metal(") for code in codes),
+                    _metal_definitions(codes),
                     1 if kind in ("last", "negative") else 2,
                 )
             else:
@@ -1063,7 +1107,7 @@ class TestBroadcastCummaxFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x, shape)
                 self.assertEqual(
-                    sum(code.count("= async_compile.metal(") for code in codes),
+                    _metal_definitions(codes),
                     expected_kernels,
                 )
             else:
@@ -1142,7 +1186,7 @@ class TestIntegerScanDifferencesFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x)
                 self.assertEqual(
-                    sum(code.count("= async_compile.metal(") for code in codes),
+                    _metal_definitions(codes),
                     1 if kind == "exact" else 2,
                 )
             else:
@@ -1238,14 +1282,7 @@ class TestFullIntegerTopkSumFusion(TestCase):
                     int(not optimized),
                 )
                 self.assertEqual(
-                    sum(
-                        line.lstrip()
-                        .partition("(")[0]
-                        .removeprefix("generated_kernel_")
-                        .isdigit()
-                        for code in codes
-                        for line in code.splitlines()
-                    ),
+                    _metal_launches(codes),
                     1 if optimized else 2,
                 )
             else:
@@ -1290,7 +1327,7 @@ class TestPixelRoundTripFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x)
                 self.assertEqual(
-                    sum(code.count("= async_compile.metal(") for code in codes),
+                    _metal_definitions(codes),
                     expected_kernels,
                 )
             else:
@@ -1363,7 +1400,7 @@ class TestConstantIotaMaskFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x, y, marker)
                 self.assertEqual(
-                    sum(code.count("= async_compile.metal(") for code in codes),
+                    _metal_definitions(codes),
                     4 if training else (2 if kind == "partial" else 1),
                 )
             else:
@@ -1441,7 +1478,7 @@ class TestCompleteMaskedScatterFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x, base, ref)
                 self.assertEqual(
-                    sum(code.count("= async_compile.metal(") for code in codes),
+                    _metal_definitions(codes),
                     4 if training else (3 if partial else 1),
                 )
             else:
@@ -1520,7 +1557,7 @@ class TestCompleteNonzeroRangeFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x, ref)
                 self.assertEqual(
-                    sum(code.count("= async_compile.metal(") for code in codes),
+                    _metal_definitions(codes),
                     5 if training else (3 if partial else 1),
                 )
             else:
@@ -1596,7 +1633,7 @@ class TestCompleteOnehotCountsFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x, ref)
                 self.assertEqual(
-                    sum(code.count("= async_compile.metal(") for code in codes),
+                    _metal_definitions(codes),
                     1 + int(training) + int(kind != "complete"),
                 )
             else:
@@ -1668,7 +1705,7 @@ class TestCompleteBincountRangeFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x)
                 self.assertEqual(
-                    sum(code.count("= async_compile.metal(") for code in codes),
+                    _metal_definitions(codes),
                     1 + int(training) + int(kind != "complete"),
                 )
             else:
@@ -1754,14 +1791,7 @@ class TestCoveredRangeSearchFusion(TestCase):
                     int(kind != "covered"),
                 )
                 self.assertEqual(
-                    sum(
-                        line.lstrip()
-                        .partition("(")[0]
-                        .removeprefix("generated_kernel_")
-                        .isdigit()
-                        for code in codes
-                        for line in code.splitlines()
-                    ),
+                    _metal_launches(codes),
                     (1 if kind == "covered" else 3) + int(training),
                 )
             else:
@@ -1815,7 +1845,7 @@ class TestKnownSortedRampFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x)
                 self.assertEqual(
-                    sum(code.count("= async_compile.metal(") for code in codes),
+                    _metal_definitions(codes),
                     1 + int(training) + int(kind in ("descending", "modulo")),
                 )
             else:
@@ -1899,14 +1929,7 @@ class TestSingletonEmbeddingBagFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x)
                 self.assertEqual(
-                    sum(
-                        line.lstrip()
-                        .partition("(")[0]
-                        .removeprefix("generated_kernel_")
-                        .isdigit()
-                        for code in codes
-                        for line in code.splitlines()
-                    ),
+                    _metal_launches(codes),
                     2 if kind == "single" and not training else 4,
                 )
                 if not training:
@@ -2060,7 +2083,7 @@ class TestIntegerIdentityMatmulFusion(TestCase):
                 else:
                     self.assertEqual(mm_calls, int(kind != "square"))
                     self.assertEqual(
-                        sum(code.count("= async_compile.metal(") for code in codes),
+                        _metal_definitions(codes),
                         1 if kind == "square" else 3,
                     )
             else:
@@ -2149,7 +2172,7 @@ class TestUnitContractionIntegerMatmul(TestCase):
                 else:
                     self.assertEqual(calls, int(kind != "single"))
                     self.assertEqual(
-                        sum(c.count("= async_compile.metal(") for c in codes),
+                        _metal_definitions(codes),
                         1 if kind == "single" else 2,
                     )
             else:
@@ -2227,7 +2250,7 @@ class TestSameSizeNearestFusion(TestCase):
                     torch._dynamo.mark_dynamic(tensor, dim)
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x, marker)
-                kernels = sum(code.count("= async_compile.metal(") for code in codes)
+                kernels = _metal_definitions(codes)
                 if kind == "bounded":
                     self.assertEqual(kernels, 1 + int(training))
                 elif not training:
@@ -2327,7 +2350,7 @@ class TestUnfoldWindowFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x, template)
                 self.assertEqual(
-                    sum(code.count("= async_compile.metal(") for code in codes),
+                    _metal_definitions(codes),
                     (1 if kind in ("complete", "restored") else 2) + 3 * int(training),
                 )
             else:
@@ -2387,7 +2410,7 @@ class TestLayerNormCropFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x, marker)
                 self.assertEqual(
-                    sum(c.count("= async_compile.metal(") for c in codes),
+                    _metal_definitions(codes),
                     expected_kernels,
                 )
             else:
@@ -2417,7 +2440,7 @@ class TestLayerNormCropFusion(TestCase):
             for dim in range(tensor.ndim):
                 torch._dynamo.mark_dynamic(tensor, dim)
         actual, codes = run_and_get_code(torch.compile(fn, fullgraph=True), x, marker)
-        self.assertEqual(sum(c.count("= async_compile.metal(") for c in codes), 3)
+        self.assertEqual(_metal_definitions(codes), 3)
         expected = fn(x, marker)
         self.assertEqual(actual, expected, atol=1e-4, rtol=1e-4)
         weight = torch.randn_like(expected)
@@ -2476,7 +2499,7 @@ class TestNestedIntegerExtremaFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x, marker)
                 self.assertEqual(
-                    sum(c.count("= async_compile.metal(") for c in codes),
+                    _metal_definitions(codes),
                     1 if kind == "exact" else 2,
                 )
             else:
@@ -2541,7 +2564,7 @@ class TestCompleteImageTilesFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x)
                 self.assertEqual(
-                    sum(code.count("= async_compile.metal(") for code in codes),
+                    _metal_definitions(codes),
                     (2 if training else 1) if kind in ("complete", "dynamic") else 4,
                 )
             else:
@@ -2638,7 +2661,7 @@ class TestRegularIntegerSegmentFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x, marker)
                 self.assertEqual(
-                    sum(c.count("= async_compile.metal(") for c in codes),
+                    _metal_definitions(codes),
                     1 if kind == "bounded" else 3,
                 )
             else:
@@ -2735,7 +2758,7 @@ class TestDiagonalRowReductionFusion(TestCase):
             if counter.frame_count == 0:
                 actual, codes = run_and_get_code(compiled, x)
                 self.assertEqual(
-                    sum(c.count("= async_compile.metal(") for c in codes),
+                    _metal_definitions(codes),
                     4 if training else (1 if kind == "covered" else 2),
                 )
             else:
@@ -2812,9 +2835,7 @@ class TestRowReductionCropFusion(TestCase):
                 kernels = (
                     1 + int(training) + int(kind in ("shared", "unbounded", "broad"))
                 )
-                self.assertEqual(
-                    sum(c.count("= async_compile.metal(") for c in codes), kernels
-                )
+                self.assertEqual(_metal_definitions(codes), kernels)
             else:
                 actual = compiled(*args)
             expected = fn(*args)
@@ -3013,7 +3034,7 @@ class TestParallelReductionFusion(TestCase):
             if index == 0:
                 actual, codes = run_and_get_code(compiled, x, y)
                 self.assertEqual(
-                    sum(code.count("= async_compile.metal(") for code in codes),
+                    _metal_definitions(codes),
                     expected_kernels,
                 )
             else:

@@ -43,6 +43,28 @@ def guarded_options(**kwargs):
 class TestBatchShapeRelations(TestCase):
     hw_classification = HardwareClassification.GENERIC
 
+    def test_proved_batching_refuses_overloads_and_storage_observers(self):
+        graph = torch.fx.Graph()
+        rule = PostGradBatchLinearFusion()
+        left, right, out = (graph.placeholder(k) for k in ("left", "right", "out"))
+        left.meta["val"] = torch.empty(8, 4)
+        right.meta["val"] = torch.empty(4, 6)
+        out.meta["val"] = torch.empty(8, 6)
+        mm = torch.ops.aten.mm
+        self.assertIsNone(
+            rule.match(graph.call_function(mm.out, (left, right), {"out": out}))
+        )
+        self.assertIsNone(
+            rule.match(graph.call_function(mm.dtype, (left, right, torch.float32)))
+        )
+        result = graph.call_function(mm.default, (left, right))
+        result.meta["val"] = torch.empty(8, 6)
+        self.assertIsNotNone(rule.match(result))
+        graph.call_function(
+            torch.ops.aten.as_strided.default, (result, [2, 2], [3, 1], 0)
+        )
+        self.assertIsNone(rule.match(result))
+
     def test_device_keys_do_not_mix(self):
         graph = torch.fx.Graph()
         rule = PostGradBatchLinearFusion()

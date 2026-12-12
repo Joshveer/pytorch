@@ -2220,6 +2220,7 @@ def _scatter_add_has_complete_regular_groups(match: Match) -> bool:
         and ramp_val.dtype == index.dtype == torch.int64
         and src.device == base_val.device == ramp_val.device == index.device
         and isinstance(group, (int, torch.SymInt))
+        and statically_known_true(group >= 2)
     ):
         return False
     rows, width = src.shape
@@ -2227,7 +2228,6 @@ def _scatter_add_has_complete_regular_groups(match: Match) -> bool:
     return all(
         statically_known_true(fact)
         for fact in (
-            group >= 2,
             rows > 0,
             width >= 2 * group,
             src.storage_offset() + src.numel() <= torch.iinfo(torch.int32).max,
@@ -3585,16 +3585,13 @@ def is_valid_cat_split(match):
         ):
             return False
 
-    # Even an out-of-place pointwise op can propagate a different memory order
-    # to a downstream layout-sensitive op.
-    if scalar_split or any(
-        isinstance(size, (torch.fx.Node, torch.SymInt)) for size in split_sizes
-    ):
-        views = list(split_node.users)
-        if any(view.target is not operator.getitem for view in views):
-            return False
-        if not _has_only_layout_insensitive_users(views):
-            return False
+    # Even literal split sizes can expose the cat's shared storage or propagate
+    # its memory order through a pointwise op to a later as_strided.
+    views = list(split_node.users)
+    if any(view.target is not operator.getitem for view in views):
+        return False
+    if not _has_only_layout_insensitive_users(views):
+        return False
 
     # Like a clone in remove_noop_ops, each split output is a copy of its cat input,
     # and the outputs of cat inputs that share a storage become one storage.

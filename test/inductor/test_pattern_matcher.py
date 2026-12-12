@@ -1631,7 +1631,7 @@ class TestPatternMatcher(TestCase):
         # default is 0 and must match an explicit cat(dim=0)
         def fn(a, b, c):
             cat = torch.ops.aten.cat.default([a, b, c], 0)
-            return torch.split_with_sizes(cat, [2, 3, 5])
+            return [s**2 for s in torch.split_with_sizes(cat, [2, 3, 5])]
 
         args = [
             torch.randn(2, device=GPU_TYPE),

@@ -769,6 +769,7 @@ class SizeVarAllocator:
         added. Simplification caches filled inside are dropped on exit; callers
         must drop their own caches of anything decided inside.
         """
+        previous_assumptions = self._assumed_equal_symbols
         saved = (self.stride_vars, self.simplify_with_ranges, self._simplify_loops)
         self._assumed_equal_symbols = equalities
         self.stride_vars = self.make_stride_vars_cache()
@@ -777,7 +778,7 @@ class SizeVarAllocator:
         try:
             yield
         finally:
-            self._assumed_equal_symbols = None
+            self._assumed_equal_symbols = previous_assumptions
             self.stride_vars, self.simplify_with_ranges, self._simplify_loops = saved
 
     def blocking_symbol_equalities(

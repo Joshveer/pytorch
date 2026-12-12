@@ -19,10 +19,17 @@ from torch._inductor import config, sizevars
 ROOT = Path(__file__).resolve().parents[3]
 BASELINE_COMMIT = "c79633996ebc2114482ae5a4ff3cb409d79a8a9c"
 COMPILER_FILES = (
-    "torch/_inductor/sizevars.py",
+    "torch/_inductor/codegen/mps.py",
+    "torch/_inductor/codegen/simd.py",
     "torch/_inductor/config.py",
+    "torch/_inductor/dependencies.py",
+    "torch/_inductor/fx_passes/group_batch_fusion.py",
     "torch/_inductor/fx_passes/post_grad.py",
+    "torch/_inductor/fx_passes/pre_grad.py",
     "torch/_inductor/fx_passes/shape_relation_fusion.py",
+    "torch/_inductor/lowering.py",
+    "torch/_inductor/scheduler.py",
+    "torch/_inductor/sizevars.py",
 )
 
 
@@ -84,7 +91,9 @@ def load_baseline(revision=BASELINE_COMMIT):
     current = class_methods(Path(sizevars.__file__).read_text())
     if old.keys() != current.keys():
         raise RuntimeError(
-            "SizeVarAllocator added/removed methods; review the baseline adapter before comparing"
+            "SizeVarAllocator methods changed. Reproduce the "
+            "historical comparison at revision 986da9d or compare newer compilers "
+            "in separate checkouts to include scheduler and code generation changes."
         )
     changed = [
         name
@@ -180,7 +189,7 @@ def environment(device, expected_commit, dtype="float32"):
             p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest()
             for p in COMPILER_FILES
         },
-        "compiler_source_diff": git("diff", "--", *COMPILER_FILES),
+        "compiler_source_diff": git("diff", "HEAD", "--", *COMPILER_FILES),
         "build_config": build_config,
         "cudagraphs": False,
         "deterministic_algorithms": torch.are_deterministic_algorithms_enabled(),

@@ -10445,7 +10445,12 @@ class Scheduler:
         def extent(node: BaseSchedulerNode) -> sympy.Expr | None:
             if node.is_template() or node.is_foreach() or self.unfusable_node(node):
                 return None
-            sizes = node.group[1]
+            # Grouped nodes and outputs of multi-output templates can lack
+            # their own iteration space even when they pass the checks above.
+            group = getattr(node, "group", None)
+            if group is None:
+                return None
+            sizes = group[1]
             if not all(isinstance(size, sympy.Expr) for size in sizes):
                 return None
             return sympy_product(sizes)
