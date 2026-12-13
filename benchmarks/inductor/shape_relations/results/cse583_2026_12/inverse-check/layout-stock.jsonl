@@ -1,0 +1,120 @@
+{"device": "mps", "layout": "dense", "sizes": [1, 7], "axis": 1, "consumer": "ordinary", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [1, 7], "axis": 1, "consumer": "ordinary", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [1, 7], "axis": 1, "consumer": "direct", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [1, 7], "axis": 1, "consumer": "direct", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [1, 7], "axis": 1, "consumer": "chain", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [1, 7], "axis": 1, "consumer": "chain", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [1, 7], "axis": 1, "consumer": "pointwise", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [1, 7], "axis": 1, "consumer": "pointwise", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [1, 2, 5], "axis": -1, "consumer": "ordinary", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [1, 2, 5], "axis": -1, "consumer": "ordinary", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [1, 2, 5], "axis": -1, "consumer": "direct", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [1, 2, 5], "axis": -1, "consumer": "direct", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [1, 2, 5], "axis": -1, "consumer": "chain", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [1, 2, 5], "axis": -1, "consumer": "chain", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [1, 2, 5], "axis": -1, "consumer": "pointwise", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [1, 2, 5], "axis": -1, "consumer": "pointwise", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [3, 3], "axis": 0, "consumer": "ordinary", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [3, 3], "axis": 0, "consumer": "ordinary", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [3, 3], "axis": 0, "consumer": "direct", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [3, 3], "axis": 0, "consumer": "direct", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [3, 3], "axis": 0, "consumer": "chain", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [3, 3], "axis": 0, "consumer": "chain", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [3, 3], "axis": 0, "consumer": "pointwise", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "dense", "sizes": [3, 3], "axis": 0, "consumer": "pointwise", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [1, 7], "axis": 1, "consumer": "ordinary", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [1, 7], "axis": 1, "consumer": "ordinary", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [1, 7], "axis": 1, "consumer": "direct", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [1, 7], "axis": 1, "consumer": "direct", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [1, 7], "axis": 1, "consumer": "chain", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [1, 7], "axis": 1, "consumer": "chain", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [1, 7], "axis": 1, "consumer": "pointwise", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [1, 7], "axis": 1, "consumer": "pointwise", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [1, 2, 5], "axis": -1, "consumer": "ordinary", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [1, 2, 5], "axis": -1, "consumer": "ordinary", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [1, 2, 5], "axis": -1, "consumer": "direct", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [1, 2, 5], "axis": -1, "consumer": "direct", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [1, 2, 5], "axis": -1, "consumer": "chain", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [1, 2, 5], "axis": -1, "consumer": "chain", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [1, 2, 5], "axis": -1, "consumer": "pointwise", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [1, 2, 5], "axis": -1, "consumer": "pointwise", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [3, 3], "axis": 0, "consumer": "ordinary", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [3, 3], "axis": 0, "consumer": "ordinary", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [3, 3], "axis": 0, "consumer": "direct", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [3, 3], "axis": 0, "consumer": "direct", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [3, 3], "axis": 0, "consumer": "chain", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [3, 3], "axis": 0, "consumer": "chain", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [3, 3], "axis": 0, "consumer": "pointwise", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "row-offset", "sizes": [3, 3], "axis": 0, "consumer": "pointwise", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [1, 7], "axis": 1, "consumer": "ordinary", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [1, 7], "axis": 1, "consumer": "ordinary", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [1, 7], "axis": 1, "consumer": "direct", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [1, 7], "axis": 1, "consumer": "direct", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [1, 7], "axis": 1, "consumer": "chain", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [1, 7], "axis": 1, "consumer": "chain", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [1, 7], "axis": 1, "consumer": "pointwise", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [1, 7], "axis": 1, "consumer": "pointwise", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [1, 2, 5], "axis": -1, "consumer": "ordinary", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [1, 2, 5], "axis": -1, "consumer": "ordinary", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [1, 2, 5], "axis": -1, "consumer": "direct", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [1, 2, 5], "axis": -1, "consumer": "direct", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [1, 2, 5], "axis": -1, "consumer": "chain", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [1, 2, 5], "axis": -1, "consumer": "chain", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [1, 2, 5], "axis": -1, "consumer": "pointwise", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [1, 2, 5], "axis": -1, "consumer": "pointwise", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [3, 3], "axis": 0, "consumer": "ordinary", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [3, 3], "axis": 0, "consumer": "ordinary", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [3, 3], "axis": 0, "consumer": "direct", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [3, 3], "axis": 0, "consumer": "direct", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [3, 3], "axis": 0, "consumer": "chain", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [3, 3], "axis": 0, "consumer": "chain", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [3, 3], "axis": 0, "consumer": "pointwise", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "transpose", "sizes": [3, 3], "axis": 0, "consumer": "pointwise", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [1, 7], "axis": 1, "consumer": "ordinary", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [1, 7], "axis": 1, "consumer": "ordinary", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [1, 7], "axis": 1, "consumer": "direct", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [1, 7], "axis": 1, "consumer": "direct", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [1, 7], "axis": 1, "consumer": "chain", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [1, 7], "axis": 1, "consumer": "chain", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [1, 7], "axis": 1, "consumer": "pointwise", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [1, 7], "axis": 1, "consumer": "pointwise", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [1, 2, 5], "axis": -1, "consumer": "ordinary", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [1, 2, 5], "axis": -1, "consumer": "ordinary", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [1, 2, 5], "axis": -1, "consumer": "direct", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [1, 2, 5], "axis": -1, "consumer": "direct", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [1, 2, 5], "axis": -1, "consumer": "chain", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [1, 2, 5], "axis": -1, "consumer": "chain", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [1, 2, 5], "axis": -1, "consumer": "pointwise", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [1, 2, 5], "axis": -1, "consumer": "pointwise", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [3, 3], "axis": 0, "consumer": "ordinary", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [3, 3], "axis": 0, "consumer": "ordinary", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [3, 3], "axis": 0, "consumer": "direct", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [3, 3], "axis": 0, "consumer": "direct", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [3, 3], "axis": 0, "consumer": "chain", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [3, 3], "axis": 0, "consumer": "chain", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [3, 3], "axis": 0, "consumer": "pointwise", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "step", "sizes": [3, 3], "axis": 0, "consumer": "pointwise", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [1, 7], "axis": 1, "consumer": "ordinary", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [1, 7], "axis": 1, "consumer": "ordinary", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [1, 7], "axis": 1, "consumer": "direct", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [1, 7], "axis": 1, "consumer": "direct", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [1, 7], "axis": 1, "consumer": "chain", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [1, 7], "axis": 1, "consumer": "chain", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [1, 7], "axis": 1, "consumer": "pointwise", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [1, 7], "axis": 1, "consumer": "pointwise", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [1, 2, 5], "axis": -1, "consumer": "ordinary", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [1, 2, 5], "axis": -1, "consumer": "ordinary", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [1, 2, 5], "axis": -1, "consumer": "direct", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [1, 2, 5], "axis": -1, "consumer": "direct", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [1, 2, 5], "axis": -1, "consumer": "chain", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [1, 2, 5], "axis": -1, "consumer": "chain", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [1, 2, 5], "axis": -1, "consumer": "pointwise", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [1, 2, 5], "axis": -1, "consumer": "pointwise", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [3, 3], "axis": 0, "consumer": "ordinary", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [3, 3], "axis": 0, "consumer": "ordinary", "dynamic": true, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [3, 3], "axis": 0, "consumer": "direct", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [3, 3], "axis": 0, "consumer": "direct", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [3, 3], "axis": 0, "consumer": "chain", "dynamic": false, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [3, 3], "axis": 0, "consumer": "chain", "dynamic": true, "wrong": 6, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [3, 3], "axis": 0, "consumer": "pointwise", "dynamic": false, "wrong": 0, "matches": 1}
+{"device": "mps", "layout": "crop", "sizes": [3, 3], "axis": 0, "consumer": "pointwise", "dynamic": true, "wrong": 0, "matches": 1}

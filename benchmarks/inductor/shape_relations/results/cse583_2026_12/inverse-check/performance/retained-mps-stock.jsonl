@@ -1,0 +1,9 @@
+{"device": "mps", "mode": "stock", "operation": "maximum", "width": 1, "expected": [1.0, 5.0, 9.0, 13.0], "actual": [1.0, 5.0, 9.0, 13.0], "correct": true, "matches": 1}
+{"device": "mps", "mode": "stock", "operation": "maximum", "width": 3, "expected": [3.0, 15.0, 27.0, 39.0], "actual": [3.0, 15.0, 27.0, 39.0], "correct": true, "matches": 1}
+{"device": "mps", "mode": "stock", "operation": "maximum", "width": 16, "expected": [16.0, 80.0, 144.0, 208.0], "actual": [16.0, 80.0, 144.0, 208.0], "correct": true, "matches": 1}
+{"device": "mps", "mode": "stock", "operation": "total", "width": 1, "expected": [1.0, 5.0, 9.0, 13.0], "actual": [1.0, 5.0, 9.0, 13.0], "correct": true, "matches": 1}
+{"device": "mps", "mode": "stock", "operation": "total", "width": 3, "expected": [4.0, 40.0, 76.0, 112.0], "actual": [4.0, 40.0, 76.0, 112.0], "correct": true, "matches": 1}
+{"device": "mps", "mode": "stock", "operation": "total", "width": 16, "expected": [121.0, 1145.0, 2169.0, 3193.0], "actual": [121.0, 1145.0, 2169.0, 3193.0], "correct": true, "matches": 1}
+{"device": "mps", "mode": "stock", "operation": "mean", "width": 1, "expected": [1.0, 5.0, 9.0, 13.0], "actual": [1.0, 5.0, 9.0, 13.0], "correct": true, "matches": 1}
+{"device": "mps", "mode": "stock", "operation": "mean", "width": 3, "expected": [2.0, 14.0, 26.0, 38.0], "actual": [2.0, 14.0, 26.0, 38.0], "correct": true, "matches": 1}
+{"device": "mps", "mode": "stock", "operation": "mean", "width": 16, "expected": [8.5, 72.5, 136.5, 200.5], "actual": [8.5, 72.5, 136.5, 200.5], "correct": true, "matches": 1}

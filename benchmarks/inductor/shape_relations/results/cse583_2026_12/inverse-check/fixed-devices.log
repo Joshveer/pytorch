@@ -1,0 +1,9 @@
+test_split_cat_pointwise_layout_cpu (test_torchinductor.CpuTests.test_split_cat_pointwise_layout_cpu) ... ok
+test_split_cat_storage_relative_gradient_cpu (test_torchinductor.CpuTests.test_split_cat_storage_relative_gradient_cpu) ... ok
+test_split_cat_pointwise_layout_mps (test_torchinductor.GPUTests.test_split_cat_pointwise_layout_mps) ... ok
+test_split_cat_storage_relative_gradient_mps (test_torchinductor.GPUTests.test_split_cat_storage_relative_gradient_mps) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 7.884s
+
+OK

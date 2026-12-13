@@ -1,0 +1,14 @@
+offset stride (60, 20, 5, 1) offset 9 guards 1
+offset_target_singleton stride (60, 20, 5, 1, 1) offset 9 guards 12
+offset_interior_singleton stride (60, 60, 20, 5, 1) offset 9 guards 12
+noncanonical stride (60, 20, 5, 1, 9) offset 0 guards 1
+noncanonical_no_tail stride (60, 20, 5, 1) offset 0 guards 1
+first_singleton stride (60, 20, 5, 1, 1) offset 0 guards 1
+step_two stride (120, 40, 10, 2) offset 0 guards 12
+empty stride (15, 15, 5, 1) offset 9 guards 0
+copy_disallowed both rejected
+expand both rejected
+wrong_numel both rejected
+negative stride (60, 20, 5, 1) offset 9 guards 1
+conjugate stride (60, 20, 5, 1) offset 0 guards 1
+repeated stride (60, 30, 6, 1) offset 9 guards 1

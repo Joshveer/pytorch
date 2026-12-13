@@ -1,0 +1,2 @@
+{"mode": "default", "order": "AB", "key": "A", "wrong": 0, "cache": {"autograd_cache_miss": 1, "autograd_cache_saved": 1, "fxgraph_cache_miss": 2}, "stride": [672, 84, 7, 1], "expected": [672, 84, 7, 1], "version": "d0f2af8b66b20da4baa50644c0cd3f887a2eae2e"}
+{"mode": "default", "order": "AB", "key": "B", "wrong": 44, "cache": {"autograd_cache_hit": 1, "fxgraph_cache_hit": 2}, "stride": [48, 12, 3, 1], "expected": [60, 20, 5, 1], "version": "d0f2af8b66b20da4baa50644c0cd3f887a2eae2e"}

@@ -1,0 +1,28 @@
+PyTorch upstream overlap review · 11 December 2026
+Initial main revision 9609a0b36d7e52416e66461afaf9c2ee2a7e76a5. Follow-up at baee9fdf968b24ba0c29f1c3cdd4741af43af78e verified that torch/_refs/__init__.py is byte-for-byte identical to the measured Dec 10 nightly.
+
+Follow-up. Prior drafts #148742 and #153521 already explored direct target-based strides or a simple view implementation to reduce guards. Both closed without merging. The specific contribution here would be a two-call CPU graph reuse example with a concrete failed quotient guard and a conservative proof for backed inputs. Open PR #205117 addresses a singleton-derived contiguity guard. Open PR #205280 explicitly leaves symbolic result sizes on their existing path and addresses singleton strides in concrete outputs. No exact open duplicate was identified in the scoped searches. Seek maintainer guidance on whether to extend the shared helper or the size-oblivious path. See acceptance/issue-draft.txt and acceptance/README.txt.
+https://github.com/pytorch/pytorch/pull/148742
+https://github.com/pytorch/pytorch/pull/153521
+https://github.com/pytorch/pytorch/pull/205117
+https://github.com/pytorch/pytorch/pull/205280
+https://github.com/pytorch/pytorch/blob/baee9fdf968b24ba0c29f1c3cdd4741af43af78e/torch/_subclasses/fake_impls.py#L1407-L1425
+https://docs.pytorch.org/docs/main/user_guide/torch_compiler/compile/dynamic_shapes_troubleshooting_guardon_errors.html
+
+Decision. Keep the target-stride candidate as a measured fix for the team branch. Its 12.14× speedup is against the team’s regressed dynamic Metal kernel. A separate native nightly test in upstream-dec10/README.txt measured 1.14–1.16× for the same large inference shape. A native build of current main remains unverified.
+
+Already upstream. PR #208128 addresses multi-lane writes after a reduction, including a barrier for mutations. The local lane-only experiment overlaps this fix. The upstream implementation also handles in-place synchronization, so prefer that implementation if bringing this behavior to the course branch.
+https://github.com/pytorch/pytorch/pull/208128
+https://github.com/pytorch/pytorch/blob/9609a0b36d7e52416e66461afaf9c2ee2a7e76a5/torch/_inductor/codegen/mps.py#L725-L753
+
+Candidate overlap. The current Python reshape helper has direct contiguous paths for flattening and 1-D to 2-D. A nonempty 2-D to higher-rank reshape still reaches the general algorithm. Searches of open and closed issues and PRs for _reshape_view_helper, contiguous as_strided, symbolic strides, and indexing found no exact equivalent to expand.patch. This is a scoped search, not a novelty guarantee.
+https://github.com/pytorch/pytorch/blob/9609a0b36d7e52416e66461afaf9c2ee2a7e76a5/torch/_refs/__init__.py#L4265-L4282
+
+Why direct reproduction matters. The upstream scheduler compares accesses and size prefixes structurally, optionally normalizing loops. The team added additional matching across reshapes. Official main could emit separate kernels, and its post-reduction lane rule already differs. On a clean main build compare unmodified and stride-only variants with dynamic and static inputs, inspect generated output indexing and kernel counts, and time the whole operation. A remaining issue on official main may require a different minimal reproducer.
+https://github.com/pytorch/pytorch/blob/9609a0b36d7e52416e66461afaf9c2ee2a7e76a5/torch/_inductor/scheduler.py#L12333-L12372
+
+Related work. Open PR #207264 changes pointwise tiling for symbolic division in rotary embeddings. Issue #189940 reports runtime division and modulo in concatenation. Both describe related indexing costs at different sites. Open #208168 and closed PR #186459 document correctness hazards around singleton dimensions and view metadata. Preserve fallback paths and test noncontiguous layouts, aliasing, offsets, gradient parity and singleton strides before proposing a generic rewrite.
+https://github.com/pytorch/pytorch/pull/207264
+https://github.com/pytorch/pytorch/issues/189940
+https://github.com/pytorch/pytorch/issues/208168
+https://github.com/pytorch/pytorch/pull/186459

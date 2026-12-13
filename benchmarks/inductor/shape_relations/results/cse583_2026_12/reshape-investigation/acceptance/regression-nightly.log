@@ -1,0 +1,14 @@
+F
+======================================================================
+FAIL: test_dynamic_contiguous_view_reuses_graph (__main__.RecompileTests.test_dynamic_contiguous_view_reuses_graph)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "outputs/project-eval/reshape-investigation/acceptance/recompile_regression.py", line 33, in test_dynamic_contiguous_view_reuses_graph
+    self.assertEqual(count.frame_count, 1)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 2 != 1
+
+----------------------------------------------------------------------
+Ran 1 test in 0.224s
+
+FAILED (failures=1)

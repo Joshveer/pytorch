@@ -1,0 +1,35 @@
+--- a/torch/_inductor/scheduler.py
++++ b/torch/_inductor/scheduler.py
+@@ -10456,6 +10456,7 @@
+                 users[name].append(node)
+         sizevars = V.graph.sizevars
+         best, best_score, probed = None, 0, False
++        candidates = []
+         seen = OrderedSet[tuple[BaseSchedulerNode, BaseSchedulerNode]]()
+         limit = config.max_fusion_buffer_group_pairwise_attempts
+         for group in users.values():
+@@ -10482,6 +10483,8 @@
+                         self._loop_mutation_trackers.pop()
+                         tracker.finish(rollback=True)
+                     score = fusable and self.score_fusion_memory(node1, node2)
++                    if score:
++                        candidates.append((equalities, {node1, node2}))
+                     if score > best_score:
+                         best, best_score = equalities, score
+         if probed:
+@@ -10494,6 +10497,15 @@
+                 for leaf in node.get_nodes():
+                     # pyrefly: ignore [missing-attribute]
+                     leaf.get_tiling.clear_cache(leaf)
++        # Probe one conjunction only for exactly two independent candidates.
++        if len(candidates) == 2:
++            (left, left_nodes), (right, right_nodes) = candidates
++            if (
++                len(left) + len(right) <= 4
++                and left_nodes.isdisjoint(right_nodes)
++                and set(left).union(left.values()).isdisjoint(set(right).union(right.values()))
++            ):
++                best = {**left, **right}
+         if best is None or not guard_equal_symbols(best):
+             return nodes
+         fusion_log.debug("speculatively fusing under %s", best)

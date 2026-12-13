@@ -1,0 +1,34 @@
+test_dynamic_contiguous_view_reuses_graph (test_recompiles.RecompileTests.test_dynamic_contiguous_view_reuses_graph) ... FAIL
+
+======================================================================
+FAIL: test_dynamic_contiguous_view_reuses_graph (test_recompiles.RecompileTests.test_dynamic_contiguous_view_reuses_graph)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "work/upstream-dec10/lib/python3.13/site-packages/torch/testing/_internal/common_utils.py", line 4423, in wrapper
+    method(*args, **kwargs)
+    ~~~~~~^^^^^^^^^^^^^^^^^
+  File "work/reshape-investigation/acceptance/upstream/test/dynamo/test_recompiles.py", line 53, in test_dynamic_contiguous_view_reuses_graph
+    self.assertEqual(count.frame_count, 1)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "work/upstream-dec10/lib/python3.13/site-packages/torch/_dynamo/test_case.py", line 157, in assertEqual
+    return super().assertEqual(x, y, *args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "work/upstream-dec10/lib/python3.13/site-packages/torch/testing/_internal/common_utils.py", line 5480, in assertEqual
+    raise error_metas.pop()[0].to_error(  # type: ignore[index]
+    ...<4 lines>...
+    )
+AssertionError: Scalars are not equal!
+
+Expected 1 but got 2.
+Absolute difference: 1
+Relative difference: 1.0
+
+To execute this test, run the following from the base repo dir:
+    python test/dynamo/test_recompiles.py RecompileTests.test_dynamic_contiguous_view_reuses_graph
+
+This message can be suppressed by setting PYTORCH_PRINT_REPRO_ON_FAILURE=0
+
+----------------------------------------------------------------------
+Ran 1 test in 0.283s
+
+FAILED (failures=1)

@@ -1,0 +1,95 @@
+test_splitwithsizes_cat (test_pattern_matcher.TestPatternMatcher.test_splitwithsizes_cat) ... ok
+test_splitwithsizes_cat_fresh_output (test_pattern_matcher.TestPatternMatcher.test_splitwithsizes_cat_fresh_output) ... FAIL
+test_splitwithsizes_cat_negative_dim (test_pattern_matcher.TestPatternMatcher.test_splitwithsizes_cat_negative_dim) ... ok
+test_splitwithsizes_cat_omitted_dim (test_pattern_matcher.TestPatternMatcher.test_splitwithsizes_cat_omitted_dim) ... ok
+test_splitwithsizes_cat_pointwise_layout (test_pattern_matcher.TestPatternMatcher.test_splitwithsizes_cat_pointwise_layout) ... FAIL
+test_splitwithsizes_cat_storage_relative_read (test_pattern_matcher.TestPatternMatcher.test_splitwithsizes_cat_storage_relative_read) ... FAIL
+
+======================================================================
+FAIL: test_splitwithsizes_cat_fresh_output (test_pattern_matcher.TestPatternMatcher.test_splitwithsizes_cat_fresh_output)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "work/upstream-dec10/lib/python3.13/site-packages/torch/testing/_internal/common_utils.py", line 4423, in wrapper
+    method(*args, **kwargs)
+    ~~~~~~^^^^^^^^^^^^^^^^^
+  File "work/inverse-review/test/inductor/test_pattern_matcher.py", line 1460, in test_splitwithsizes_cat_fresh_output
+    self.assertEqual(x, expected)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "work/upstream-dec10/lib/python3.13/site-packages/torch/_dynamo/test_case.py", line 157, in assertEqual
+    return super().assertEqual(x, y, *args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "work/upstream-dec10/lib/python3.13/site-packages/torch/testing/_internal/common_utils.py", line 5480, in assertEqual
+    raise error_metas.pop()[0].to_error(  # type: ignore[index]
+    ...<4 lines>...
+    )
+AssertionError: Tensor-likes are not close!
+
+Mismatched elements: 1 / 16 (6.2%)
+Greatest absolute difference: 1.0 at index (0, 0) (up to 1e-05 allowed)
+Greatest relative difference: inf at index (0, 0) (up to 1.3e-06 allowed)
+
+To execute this test, run the following from the base repo dir:
+    python test/inductor/test_pattern_matcher.py TestPatternMatcher.test_splitwithsizes_cat_fresh_output
+
+This message can be suppressed by setting PYTORCH_PRINT_REPRO_ON_FAILURE=0
+
+======================================================================
+FAIL: test_splitwithsizes_cat_pointwise_layout (test_pattern_matcher.TestPatternMatcher.test_splitwithsizes_cat_pointwise_layout)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "work/upstream-dec10/lib/python3.13/site-packages/torch/testing/_internal/common_utils.py", line 4423, in wrapper
+    method(*args, **kwargs)
+    ~~~~~~^^^^^^^^^^^^^^^^^
+  File "work/inverse-review/test/inductor/test_pattern_matcher.py", line 1449, in test_splitwithsizes_cat_pointwise_layout
+    self.assertEqual(torch.compile(fn, fullgraph=True, dynamic=False)(x), fn(x))
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "work/upstream-dec10/lib/python3.13/site-packages/torch/_dynamo/test_case.py", line 157, in assertEqual
+    return super().assertEqual(x, y, *args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "work/upstream-dec10/lib/python3.13/site-packages/torch/testing/_internal/common_utils.py", line 5480, in assertEqual
+    raise error_metas.pop()[0].to_error(  # type: ignore[index]
+    ...<4 lines>...
+    )
+AssertionError: Tensor-likes are not close!
+
+Mismatched elements: 3 / 4 (75.0%)
+Greatest absolute difference: 1.598273515701294 at index (1,) (up to 1e-05 allowed)
+Greatest relative difference: 6.571916103363037 at index (1,) (up to 1.3e-06 allowed)
+
+To execute this test, run the following from the base repo dir:
+    python test/inductor/test_pattern_matcher.py TestPatternMatcher.test_splitwithsizes_cat_pointwise_layout
+
+This message can be suppressed by setting PYTORCH_PRINT_REPRO_ON_FAILURE=0
+
+======================================================================
+FAIL: test_splitwithsizes_cat_storage_relative_read (test_pattern_matcher.TestPatternMatcher.test_splitwithsizes_cat_storage_relative_read)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "work/upstream-dec10/lib/python3.13/site-packages/torch/testing/_internal/common_utils.py", line 4423, in wrapper
+    method(*args, **kwargs)
+    ~~~~~~^^^^^^^^^^^^^^^^^
+  File "work/inverse-review/test/inductor/test_pattern_matcher.py", line 1441, in test_splitwithsizes_cat_storage_relative_read
+    self.assertEqual(compiled(x), fn(x))
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "work/upstream-dec10/lib/python3.13/site-packages/torch/_dynamo/test_case.py", line 157, in assertEqual
+    return super().assertEqual(x, y, *args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "work/upstream-dec10/lib/python3.13/site-packages/torch/testing/_internal/common_utils.py", line 5480, in assertEqual
+    raise error_metas.pop()[0].to_error(  # type: ignore[index]
+    ...<4 lines>...
+    )
+AssertionError: Tensor-likes are not close!
+
+Mismatched elements: 4 / 4 (100.0%)
+Greatest absolute difference: 4.0 at index (0,) (up to 1e-05 allowed)
+Greatest relative difference: 0.800000011920929 at index (0,) (up to 1.3e-06 allowed)
+
+To execute this test, run the following from the base repo dir:
+    python test/inductor/test_pattern_matcher.py TestPatternMatcher.test_splitwithsizes_cat_storage_relative_read
+
+This message can be suppressed by setting PYTORCH_PRINT_REPRO_ON_FAILURE=0
+
+----------------------------------------------------------------------
+Ran 6 tests in 14.005s
+
+FAILED (failures=3)

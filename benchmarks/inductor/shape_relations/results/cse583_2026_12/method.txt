@@ -1,0 +1,44 @@
+CSE 583 · Inductor dynamic-shape evaluation
+
+Start with results.html and course-notes.txt. Open the extracted folder
+locally to follow links to plots, tests, and supporting records. Prototype patches are saved as evidence and do not change the compiler.
+
+The primary study uses c7963399 and b5a0aeeb. Hardware-specific results are
+in mps-*.jsonl, cuda-*.jsonl (A40), and blackwell/cuda-*.jsonl (RTX PRO 6000).
+Each record has a baseline or team revision, dynamic flag, shapes, samples,
+and correctness checks. all-gpus.csv labels each device explicitly.
+balanced-metal.csv gives the preferred paired estimates for M2.
+updates/7d193ca6 is a later M2-only update. Do not combine results from
+different revisions into a single comparison. For the direct old/new results
+see updates/7d193ca6/tip-compare.jsonl.
+
+To recompute the report without a GPU, from the extracted evaluation folder:
+  python3 summarize.py
+  (cd blackwell && python3 ../summarize.py)
+  python3 summarize_models.py
+  python3 summarize_reshape.py
+  python3 summarize_guards.py
+  python3 bf16/summary.py
+  python3 costs/analyze.py
+  python3 updates/summarize.py
+  python3 report.py
+The original plots are included. To regenerate them, use Python with
+NumPy and Matplotlib, and run python3 figures.py after report.py.
+
+For new GPU measurements copy the scripts into a separate writable directory.
+The measurement launchers write fixed filenames and overwrite earlier runs.
+CUDA requires the native team source build at b5a0aeeb with its pinned Triton.
+MPS used the November 15 nightly 7cf0bf7e with the changed modules selected
+from compiler.zip. Run bash run.sh mps /absolute/path/to/python, or substitute
+cuda on NVIDIA. The analogous decoder launcher is run-model.sh. Use a separate
+output folder per device; the two NVIDIA GPUs share the CUDA runtime name.
+The original job wrappers use Great Lakes module names and sibling venv paths.
+A paired CUDA test originally failed on an exclusive-process GPU. The A40
+repeat uses sequential processes and the Metal follow-up uses two processes.
+
+The main three-device suite is complete. The four extra Blackwell jobs for
+model, guard, BF16 and candidate validation were awaiting cluster maintenance
+at last contact. Only measured, retrieved results are included here.
+
+The raw working files include machine-specific logs. For sharing externally
+use the small reviewed examples and remove local information as appropriate.

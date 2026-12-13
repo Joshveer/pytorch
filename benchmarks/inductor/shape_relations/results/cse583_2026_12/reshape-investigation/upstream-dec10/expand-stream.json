@@ -1,0 +1,506 @@
+[
+  {
+    "name": "large",
+    "op": "amax",
+    "training": false,
+    "graphs": 1,
+    "stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "eager_stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 3360,
+    "maxabs": 0.0
+  },
+  {
+    "name": "small",
+    "op": "amax",
+    "training": false,
+    "graphs": 1,
+    "stride": [
+      60,
+      20,
+      5,
+      1
+    ],
+    "eager_stride": [
+      60,
+      20,
+      5,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 120,
+    "maxabs": 0.0
+  },
+  {
+    "name": "cross",
+    "op": "amax",
+    "training": false,
+    "graphs": 1,
+    "stride": [
+      1008,
+      144,
+      12,
+      1
+    ],
+    "eager_stride": [
+      1008,
+      144,
+      12,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 5040,
+    "maxabs": 0.0
+  },
+  {
+    "name": "large",
+    "op": "amax",
+    "training": false,
+    "graphs": 1,
+    "stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "eager_stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 3360,
+    "maxabs": 0.0
+  },
+  {
+    "name": "large",
+    "op": "sum",
+    "training": false,
+    "graphs": 1,
+    "stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "eager_stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 3360,
+    "maxabs": 7.62939453125e-06
+  },
+  {
+    "name": "small",
+    "op": "sum",
+    "training": false,
+    "graphs": 1,
+    "stride": [
+      60,
+      20,
+      5,
+      1
+    ],
+    "eager_stride": [
+      60,
+      20,
+      5,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 120,
+    "maxabs": 0.0
+  },
+  {
+    "name": "cross",
+    "op": "sum",
+    "training": false,
+    "graphs": 1,
+    "stride": [
+      1008,
+      144,
+      12,
+      1
+    ],
+    "eager_stride": [
+      1008,
+      144,
+      12,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 5040,
+    "maxabs": 7.62939453125e-06
+  },
+  {
+    "name": "large",
+    "op": "sum",
+    "training": false,
+    "graphs": 1,
+    "stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "eager_stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 3360,
+    "maxabs": 7.62939453125e-06
+  },
+  {
+    "name": "large",
+    "op": "mean",
+    "training": false,
+    "graphs": 1,
+    "stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "eager_stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 3360,
+    "maxabs": 2.384185791015625e-07
+  },
+  {
+    "name": "small",
+    "op": "mean",
+    "training": false,
+    "graphs": 2,
+    "stride": [
+      60,
+      20,
+      5,
+      1
+    ],
+    "eager_stride": [
+      60,
+      20,
+      5,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 120,
+    "maxabs": 0.0
+  },
+  {
+    "name": "cross",
+    "op": "mean",
+    "training": false,
+    "graphs": 2,
+    "stride": [
+      1008,
+      144,
+      12,
+      1
+    ],
+    "eager_stride": [
+      1008,
+      144,
+      12,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 5040,
+    "maxabs": 2.384185791015625e-07
+  },
+  {
+    "name": "large",
+    "op": "mean",
+    "training": false,
+    "graphs": 2,
+    "stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "eager_stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 3360,
+    "maxabs": 2.384185791015625e-07
+  },
+  {
+    "name": "large",
+    "op": "amax",
+    "training": true,
+    "graphs": 1,
+    "stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "eager_stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 3360,
+    "maxabs": 0.0
+  },
+  {
+    "name": "small",
+    "op": "amax",
+    "training": true,
+    "graphs": 2,
+    "stride": [
+      60,
+      20,
+      5,
+      1
+    ],
+    "eager_stride": [
+      60,
+      20,
+      5,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 120,
+    "maxabs": 0.0
+  },
+  {
+    "name": "cross",
+    "op": "amax",
+    "training": true,
+    "graphs": 2,
+    "stride": [
+      1008,
+      144,
+      12,
+      1
+    ],
+    "eager_stride": [
+      1008,
+      144,
+      12,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 5040,
+    "maxabs": 0.0
+  },
+  {
+    "name": "large",
+    "op": "amax",
+    "training": true,
+    "graphs": 2,
+    "stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "eager_stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 3360,
+    "maxabs": 0.0
+  },
+  {
+    "name": "large",
+    "op": "sum",
+    "training": true,
+    "graphs": 1,
+    "stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "eager_stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 3360,
+    "maxabs": 7.62939453125e-06
+  },
+  {
+    "name": "small",
+    "op": "sum",
+    "training": true,
+    "graphs": 2,
+    "stride": [
+      60,
+      20,
+      5,
+      1
+    ],
+    "eager_stride": [
+      60,
+      20,
+      5,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 120,
+    "maxabs": 0.0
+  },
+  {
+    "name": "cross",
+    "op": "sum",
+    "training": true,
+    "graphs": 2,
+    "stride": [
+      1008,
+      144,
+      12,
+      1
+    ],
+    "eager_stride": [
+      1008,
+      144,
+      12,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 5040,
+    "maxabs": 7.62939453125e-06
+  },
+  {
+    "name": "large",
+    "op": "sum",
+    "training": true,
+    "graphs": 2,
+    "stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "eager_stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 3360,
+    "maxabs": 7.62939453125e-06
+  },
+  {
+    "name": "large",
+    "op": "mean",
+    "training": true,
+    "graphs": 1,
+    "stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "eager_stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 3360,
+    "maxabs": 2.384185791015625e-07
+  },
+  {
+    "name": "small",
+    "op": "mean",
+    "training": true,
+    "graphs": 2,
+    "stride": [
+      60,
+      20,
+      5,
+      1
+    ],
+    "eager_stride": [
+      60,
+      20,
+      5,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 120,
+    "maxabs": 0.0
+  },
+  {
+    "name": "cross",
+    "op": "mean",
+    "training": true,
+    "graphs": 2,
+    "stride": [
+      1008,
+      144,
+      12,
+      1
+    ],
+    "eager_stride": [
+      1008,
+      144,
+      12,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 5040,
+    "maxabs": 2.384185791015625e-07
+  },
+  {
+    "name": "large",
+    "op": "mean",
+    "training": true,
+    "graphs": 2,
+    "stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "eager_stride": [
+      672,
+      84,
+      7,
+      1
+    ],
+    "incorrect": 0,
+    "elements": 3360,
+    "maxabs": 2.384185791015625e-07
+  }
+]

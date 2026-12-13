@@ -1,0 +1,39 @@
+--- a/torch/_inductor/fx_passes/post_grad.py
++++ b/torch/_inductor/fx_passes/post_grad.py
+@@ -1491,9 +1491,20 @@
+         return False
+     # A strided read may observe the cat's offset, and a pointwise user
+     # may propagate its strides to a later strided read.
++    # Direct functional ATen reductions consume logical elements and produce
++    # a new layout. Preserve their existing optimization on transposed inputs.
++    reduction_only = all(
++        user.op == "call_function"
++        and isinstance(user.target, torch._ops.OpOverload)
++        and user.target.namespace == "aten"
++        and torch.Tag.reduction in user.target.tags
++        and not user.target._schema.is_mutable
++        for user in cat_node.users
++    )
+     if not same_tensor_meta(
+         cat_node,
+         match.kwargs["input_"],
++        skip_strides=reduction_only,
+         skip_storage_offset=not _depends_on_storage_offset(cat_node),
+     ):
+         return False
+--- a/test/inductor/test_pattern_matcher.py
++++ b/test/inductor/test_pattern_matcher.py
+@@ -1459,6 +1459,13 @@
+         result[0, 0] = -1
+         self.assertEqual(x, expected)
+ 
++    def test_splitwithsizes_cat_transposed_reduction(self):
++        def fn(x):
++            return torch.cat(x.split([2, 2], dim=1), dim=1).amax(-1)
++
++        x = torch.arange(16.0, device=GPU_TYPE).view(4, 4).t()
++        self.common(fn, [x], 1, 4)
++
+     def test_splitwithsizes_cat(self):
+         # Good case
+         def fn(a):

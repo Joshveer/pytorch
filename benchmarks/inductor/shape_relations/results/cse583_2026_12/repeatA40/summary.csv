@@ -1,0 +1,6 @@
+device,workload,dynamic,base_status,base_median_us,base_q1_us,base_q3_us,base_first_s,base_kernels,base_graphs,base_output_failures,base_gradient_failures,team_status,team_median_us,team_q1_us,team_q3_us,team_first_s,team_kernels,team_graphs,team_output_failures,team_gradient_failures,speedup,run1,run2
+cuda,control,True,pass,48.405,47.996,48.89,0.7501,[0]/[0],1/1,0,0,pass,48.582,48.228,48.916,0.7164,[0]/[0],1/1,0,0,0.996,0.988,1.006
+cuda,reshape,True,pass,72.08,71.832,72.377,1.1351,[0]/[0],1/1,0,0,pass,63.814,63.668,64.391,1.1412,[0]/[0],1/1,0,0,1.13,1.129,1.128
+cuda,softmax_split-large,True,pass,195.583,195.213,195.978,21.1396,[0]/[0],1/1,0,0,pass,131.218,130.871,131.475,18.8528,[0]/[0],1/1,0,0,1.491,1.492,1.491
+cuda,xsa_expand-fp32,True,pass,360.067,358.749,361.566,4.9909,"[0, 0]/[0, 0]",1/1,0,0,pass,347.594,345.65,349.007,4.7166,"[0, 0]/[0, 0]",1/1,0,0,1.036,1.029,1.042
+cuda,xsa_unsqueeze-fp32,True,pass,409.338,404.105,414.527,5.6757,"[0, 0]/[0, 0]",1/1,0,0,pass,386.487,384.406,388.832,5.5293,"[0, 0]/[0, 0]",1/1,0,0,1.059,1.052,1.066

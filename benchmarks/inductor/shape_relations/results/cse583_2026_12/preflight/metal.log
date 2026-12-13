@@ -1,0 +1,3 @@
+2.16.0.dev20261115 7cf0bf7e399995dea0d57e0c7ba51010757c7ec0 work/team-b5a0aeeb/lib/python3.13/site-packages/torch/_inductor/scheduler.py
+guard False mixed widths correct; median warm us 172.7304687619835
+guard True mixed widths correct; median warm us 42.80728126104805

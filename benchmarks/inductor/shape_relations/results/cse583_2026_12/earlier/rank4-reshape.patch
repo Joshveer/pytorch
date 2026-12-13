@@ -1,0 +1,90 @@
+diff --git a/test/inductor/test_shape_relation_fusion.py b/test/inductor/test_shape_relation_fusion.py
+index 03df4db9..1e9c23ad 100644
+--- a/test/inductor/test_shape_relation_fusion.py
++++ b/test/inductor/test_shape_relation_fusion.py
+@@ -331,6 +331,8 @@ class TestSplitHeadFusion(TestCase):
+             ((6, 10), (3, 4, 5)),
+             ((3, 4, 5), (6, 10)),
+             ((3, 4, 10), (2, 5, 12)),
++            ((8, 15), (2, 3, 4, 5)),
++            ((2, 3, 4, 5), (8, 15)),
+         ],
+     )
+     def test_dynamic_reshape_reduction_epilogue(self, device, source, target):
+@@ -352,6 +354,7 @@ class TestSplitHeadFusion(TestCase):
+             actual, codes = run_and_get_code(compiled, x, y)
+             self.assertEqual(actual, fn(x, y))
+             self.assertEqual(sum(c.count("= async_compile.metal(") for c in codes), 1)
++            self.assertRegex("\n".join(codes), r"if \(r0_index == 0\) out_ptr\d+\[")
+ 
+             # The backward graph may not receive all the outer shape symbols.
+             x.requires_grad_()
+diff --git a/torch/_inductor/codegen/mps.py b/torch/_inductor/codegen/mps.py
+index 85cb38b4..f817f16e 100644
+--- a/torch/_inductor/codegen/mps.py
++++ b/torch/_inductor/codegen/mps.py
+@@ -703,12 +703,12 @@ class MetalKernel(SIMDKernel):
+             atomic_type = f"c10::metal::AtomicType<{dtype_str}>"
+             cast_var = f"reinterpret_cast<device {atomic_type}::type *>({var})"
+             line = f"{atomic_type}::atomic_add({cast_var}, {self.index_to_str(index)}, {cast_val});"
+-            # Past the reduction every thread holds the same value, so only one may accumulate it
+-            if self.features.is_reduction() and not self.inside_reduction:
+-                reduction_dim = next(t for t in self.range_trees if t.is_reduction)
+-                line = f"if ({reduction_dim.name} == 0) {line}"
+         else:
+             raise RuntimeError(f"Unimplemented store mode {mode}")
++        # Past the reduction all lanes address the same output, so only one stores.
++        if self.features.is_reduction() and not self.inside_reduction:
++            reduction_dim = next(t for t in self.range_trees if t.is_reduction)
++            line = f"if ({reduction_dim.name} == 0) {line}"
+         if self.inside_reduction:
+             self.compute.writeline(DeferredLine(name, line))
+         else:
+diff --git a/torch/_inductor/codegen/simd.py b/torch/_inductor/codegen/simd.py
+index 4087b9e1..5425d643 100644
+--- a/torch/_inductor/codegen/simd.py
++++ b/torch/_inductor/codegen/simd.py
+@@ -904,7 +904,7 @@ class SIMDKernel(Kernel[CSEVariableType], Generic[CSEVariableType]):
+         current_group = 0
+         for length_group in lengths:
+             # Use the node's factorization when splitting this same flat domain.
+-            if 1 <= len(length_group) <= 3 and current_group < len(remaining):
++            if 1 <= len(length_group) <= 4 and current_group < len(remaining):
+                 extent = sympy_product(length_group)
+                 if sv.known_equal_shape_products(remaining[current_group], extent):
+                     remaining[current_group] = extent
+diff --git a/torch/_inductor/scheduler.py b/torch/_inductor/scheduler.py
+index dc5ca91e..6ca56fac 100644
+--- a/torch/_inductor/scheduler.py
++++ b/torch/_inductor/scheduler.py
+@@ -11450,8 +11450,8 @@ class Scheduler:
+             or read.mode is not None
+             or write.mode is not None
+             # Loop normalization can collapse a multidimensional access to one axis.
+-            or not 1 <= len(read.size) <= 3
+-            or not 1 <= len(write.size) <= 3
++            or not 1 <= len(read.size) <= 4
++            or not 1 <= len(write.size) <= 4
+             or read.size == write.size
+             or (
+                 reduction_width is not None
+diff --git a/torch/_inductor/sizevars.py b/torch/_inductor/sizevars.py
+index 0c5beae2..42d0868e 100644
+--- a/torch/_inductor/sizevars.py
++++ b/torch/_inductor/sizevars.py
+@@ -678,12 +678,12 @@ class SizeVarAllocator:
+         return statically_known_true(self.shape_env, expr)
+ 
+     def known_equal_shape_products(self, left: Expr, right: Expr) -> bool:
+-        """Read an existing equality between differently factored 2-D or 3-D extents."""
++        """Read an existing equality between products of two to four axes."""
+         if not (
+             isinstance(left, sympy.Mul)
+             and isinstance(right, sympy.Mul)
+-            and 2 <= len(left.args) <= 3
+-            and 2 <= len(right.args) <= 3
++            and 2 <= len(left.args) <= 4
++            and 2 <= len(right.args) <= 4
+             and all(s.is_Symbol for s in (*left.args, *right.args))
+         ):
+             return False

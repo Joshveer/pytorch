@@ -1,0 +1,16 @@
+False True (40, 84) (5, 8, 12, 7) 1
+False True (8, 15) (2, 3, 4, 5) 1
+False True (42, 120) (5, 7, 12, 12) 1
+False True (60, 130) (10, 6, 13, 10) 1
+False False (40, 84) (5, 8, 12, 7) 1
+False False (8, 15) (2, 3, 4, 5) 1
+False False (42, 120) (5, 7, 12, 12) 1
+False False (60, 130) (10, 6, 13, 10) 1
+True True (40, 84) (5, 8, 12, 7) 1
+True True (8, 15) (2, 3, 4, 5) 1
+True True (42, 120) (5, 7, 12, 12) 1
+True True (60, 130) (10, 6, 13, 10) 1
+True False (40, 84) (5, 8, 12, 7) 1
+True False (8, 15) (2, 3, 4, 5) 1
+True False (42, 120) (5, 7, 12, 12) 1
+True False (60, 130) (10, 6, 13, 10) 1

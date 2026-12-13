@@ -1,0 +1,32 @@
+--- a/torch/_inductor/fx_passes/post_grad.py
++++ b/torch/_inductor/fx_passes/post_grad.py
+@@ -1486,6 +1486,9 @@
+     if cat_items_args_order != list(range(len(split_sizes))):
+         return False
+ 
++    # Preserve fresh storage when the cat or one of its views escapes.
++    if any(user.op == "output" for user in _storage_users(cat_node)):
++        return False
+     # A strided read may observe the cat's offset, and a pointwise user
+     # may propagate its strides to a later strided read.
+     if not same_tensor_meta(
+--- a/test/inductor/test_pattern_matcher.py
++++ b/test/inductor/test_pattern_matcher.py
+@@ -1448,6 +1448,17 @@
+         x = torch.arange(16.0, device=GPU_TYPE).view(4, 4).t()
+         self.assertEqual(torch.compile(fn, fullgraph=True, dynamic=False)(x), fn(x))
+ 
++    def test_splitwithsizes_cat_fresh_output(self):
++        def fn(x):
++            return torch.cat(x.split([2, 2], dim=1), dim=1)
++
++        x = torch.arange(16.0, device=GPU_TYPE).view(4, 4)
++        expected = x.clone()
++        result = torch.compile(fn, fullgraph=True, dynamic=False)(x)
++        self.assertEqual(result, expected)
++        result[0, 0] = -1
++        self.assertEqual(x, expected)
++
+     def test_splitwithsizes_cat(self):
+         # Good case
+         def fn(a):

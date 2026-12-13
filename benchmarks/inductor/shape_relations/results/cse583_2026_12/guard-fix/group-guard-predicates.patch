@@ -1,0 +1,36 @@
+diff --git a/test/test_dynamic_shapes.py b/test/test_dynamic_shapes.py
+--- a/test/test_dynamic_shapes.py
++++ b/test/test_dynamic_shapes.py
+@@ -4148,6 +4148,19 @@
+ 
+     hw_classification = HardwareClassification.GENERIC
+ 
++    def test_guards_disjunction(self):
++        shape_env = ShapeEnv()
++        x = create_symint(shape_env, 6)
++        y = create_symint(shape_env, 10)
++        guard_bool((x % 2 == 0) | (x % 3 == 0))
++        guard_bool(y % 5 == 0)
++
++        guards = shape_env.produce_guards_expression([x, y])
++        self.assertTrue(shape_env.evaluate_guards_expression(guards, [4, 10]))
++        self.assertTrue(shape_env.evaluate_guards_expression(guards, [9, 10]))
++        self.assertFalse(shape_env.evaluate_guards_expression(guards, [7, 10]))
++        self.assertFalse(shape_env.evaluate_guards_expression(guards, [6, 7]))
++
+     def test_guards_gt_lt(self):
+         shape_env = ShapeEnv()
+         s0 = create_symint(shape_env, 6)
+diff --git a/torch/fx/experimental/symbolic_shapes.py b/torch/fx/experimental/symbolic_shapes.py
+--- a/torch/fx/experimental/symbolic_shapes.py
++++ b/torch/fx/experimental/symbolic_shapes.py
+@@ -7172,7 +7172,8 @@
+             ignore_static=ignore_static,
+         )
+         if produced_guards:
+-            return " and ".join(produced_guards)
++            # A guard containing "or" must stay grouped when combined with "and".
++            return " and ".join(f"({guard})" for guard in produced_guards)
+         return None
+ 
+     # Creates FX placeholders in the ShapeEnv, so it must be replayable like any

@@ -1,0 +1,33 @@
+--- a/torch/_refs/__init__.py
++++ b/torch/_refs/__init__.py
+@@ -4262,7 +4262,8 @@
+         else:
+             return _a
+ 
+-    if is_contiguous_or_false(a):
++    contiguous = is_contiguous_or_false(a)
++    if contiguous:
+         # Special-cases for nd_to_1d
+         if len(shape) == 1 and a.ndim > 1:
+             return torch.as_strided(a, [a.numel()], [1])
+@@ -4277,6 +4278,20 @@
+         a.numel() == shape_numel,
+         lambda: f"Could not reshape a tensor with shape {a.shape} as a tensor with shape {shape}!",
+     )
++
++    # Splitting contiguous dimensions greedily can specialize on which
++    # source dimension is divisible by a symbolic target dimension.
++    if (
++        contiguous
++        and a.ndim == 2
++        and len(shape) > a.ndim
++        and builtins.any(isinstance(s, torch.SymInt) for s in shape)
++    ):
++        from torch.fx.experimental.symbolic_shapes import statically_known_true
++
++        # A trailing singleton can carry a noncanonical stride through a view.
++        if statically_known_true(a.stride(-1) == 1):
++            return torch.as_strided(a, shape, utils.make_contiguous_strides_for(shape))
+ 
+     # Handles general case: a 1+D tensor reshaped into a distinct 1+D shape
+     return _reshape_view_helper_core_alg(a, shape, allow_copy)

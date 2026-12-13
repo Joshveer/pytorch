@@ -1,0 +1,15 @@
+Wrong results after a change of reshape dimensions
+Official PyTorch 2.17.0.dev20261210, commit 6cde747d96b3423596104a501758e98906c2521b
+MacBook Air M2, FP32, Python 3.13
+
+The only operations required are x.reshape(y.shape) + y. Both tensors have gradients enabled, though the failure occurs during the forward call. All dimensions are marked dynamic. Start each trial with a new compiler cache.
+
+    TORCHINDUCTOR_CACHE_DIR="$(mktemp -d)" python regression.py cpu
+    TORCHINDUCTOR_CACHE_DIR="$(mktemp -d)" python regression.py mps
+
+On this Mac the CPU compiler needed OMP_PREFIX=/opt/homebrew/opt/libomp.
+The first input, (40, 84) to (5, 8, 12, 7), matches eager. The next input, (8, 15) to (2, 3, 4, 5), should have contiguous strides (60, 20, 5, 1). Instead it returns (48, 12, 3, 1), making different indices refer to the same storage. For instance, [0,0,0,3] and [0,0,1,0] both map to storage position 3. On CPU and MPS, 44 of the 120 values differ from eager. See guard-*-stock.txt.
+
+The default AOTAutograd lookup accepts the entry even though five individual checks fail. The guard list includes a disjunction. Joining it with other checks using " and " without grouping gives Python's "or" an opportunity to bypass earlier checks. Repeating in a fresh process with each guard parenthesized rejects the invalid entry and restores both values and strides on CPU and MPS. See guard-*-fix.txt. The diagnostic only changes guard serialization inside that process. Reproduce from this directory using bash diagnose.sh /path/to/python.
+
+This is the same mechanism as https://github.com/pytorch/pytorch/issues/207098. The case demonstrates a visible tensor error. The independent target-stride optimization also avoids the bad layout here but does not fix the general guard-expression issue. Cache controls in cache-mps.jsonl use the original reduction case. The reverse-order tests in isolate.jsonl share caches, so use cache-mps.jsonl for fresh-process order comparisons. Initial CPU runs in isolate.jsonl had an OpenMP configuration error. The subsequent CPU control is in cache-cpu.jsonl.

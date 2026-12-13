@@ -1,0 +1,13 @@
+work/main-head/lib/python3.13/site-packages/torch/_subclasses/functional_tensor.py:376: UserWarning: Failed to initialize NumPy: No module named 'numpy' (Triggered internally at <build>/torch/csrc/utils/tensor_numpy.cpp:82.)
+  cpu = _conversion_method_template(device=torch.device("cpu"))
+work/main-head/lib/python3.13/site-packages/torch/_dynamo/pgo.py:605: UserWarning: dynamo_pgo force disabled by torch.compiler.config.force_disable_caches
+  warn_once(
+work/main-head/lib/python3.13/site-packages/torch/_dynamo/pgo.py:605: UserWarning: dynamo_pgo force disabled by torch.compiler.config.force_disable_caches
+  warn_once(
+work/main-head/lib/python3.13/site-packages/torch/_dynamo/pgo.py:605: UserWarning: dynamo_pgo force disabled by torch.compiler.config.force_disable_caches
+  warn_once(
+2.16.0.dev20261124 b3e476a9db40817676a83475c2ac79e8418bf08b
+static equal widths: 2
+unrestricted equal widths: 2
+unrestricted all four combinations match eager; 1 compiled graphs
+prove_both equal widths: 1

@@ -1,0 +1,46 @@
+Local verification for pytorch/pytorch#207098
+
+Source and tests from 9609a0b36d7e52416e66461afaf9c2ee2a7e76a5.
+The pinned symbolic_shapes.py was imported over the existing macOS arm64
+Python 3.13 wheel 2.17.0.dev20261210 (6cde747d96b3423596104a501758e98906c2521b).
+The native library and remaining Python modules came from the wheel.
+The test runner used a scratch copy of expecttest 0.3.0.
+
+Before the fix, TestGuardsExpressions.test_guards_disjunction failed.
+The guard (x % 2 == 0 or x % 3 == 0) and y % 5 == 0 accepted [6, 7].
+After grouping each predicate, the upstream TestGuardsExpressions class ran
+19 tests in 6.887 s. 18 passed, including the regression. One unrelated
+translation-validation test skipped because z3 was unavailable.
+
+An additional CPU check ran torch.compile(fullgraph=True) on
+x.reshape(y.shape) + y with gradients enabled and all dimensions marked
+dynamic. Inputs were FP32 arange and ones. Separate fresh Inductor cache
+directories were used before and after the change. The sequence was A, B, A.
+A used (40, 84) and (5, 8, 12, 7). B used (8, 15) and (2, 3, 4, 5).
+Before, B hit the AOTAutograd cache, had stride (48, 12, 3, 1), and 44 of
+120 output elements differed from eager. After, B recorded a guard miss,
+had stride (60, 20, 5, 1), and matched eager exactly. Both A calls matched
+eager before and after. This check covered forward results only.
+
+git apply --check --whitespace=error succeeded on fresh pinned source files.
+Applying the patch reproduced the tested files byte for byte.
+
+Additional shared-cache transition check. In a separate copy of the December
+10 runtime, the pinned original symbolic_shapes.py was replaced in place with
+the patched file between processes. All processes shared the same Inductor
+cache. The isolated CPU build also used the portable spelling unsigned int
+for two uint declarations in vec128_uint_aarch64.h throughout both arms.
+The installation used for the main benchmarks was untouched.
+For both devices, the old key returned 44 wrong values on B. Installation
+of the corrected source changed the compiler key. The first patched run
+produced correct A and B, and another fresh process reused the new cache
+entries with correct outputs. See warm-cache.jsonl and warm_cache.py.
+
+Full focused test rerun. With z3-solver installed in the isolated copy,
+all 19 tests in TestGuardsExpressions passed, including translation
+validation. See all-tests.log. The source and test remained pinned at 9609a0b.
+
+The extended run covered 168 tests from TestGuardsExpressions,
+TestDimConstraints, TestFloorDiv, TestSympyMod, TestMaybeFastEvalComparison,
+TestSingletonIntStaticEval and TestPySymInt. All passed. This total includes
+the 19 guard-expression tests. See extended-tests.log.

@@ -1,0 +1,17 @@
+work/dec01-nightly/lib/python3.13/site-packages/torch/_subclasses/functional_tensor.py:376: UserWarning: Failed to initialize NumPy: No module named 'numpy' (Triggered internally at <build>/torch/csrc/utils/tensor_numpy.cpp:82.)
+  cpu = _conversion_method_template(device=torch.device("cpu"))
+2.17.0.dev20261201 1776997c771aabca59d7fa645ff5bc134f7916ba
+work/dec01-nightly/lib/python3.13/site-packages/torch/_dynamo/pgo.py:605: UserWarning: dynamo_pgo force disabled by torch.compiler.config.force_disable_caches
+  warn_once(
+work/dec01-nightly/lib/python3.13/site-packages/torch/_dynamo/pgo.py:605: UserWarning: dynamo_pgo force disabled by torch.compiler.config.force_disable_caches
+  warn_once(
+(((8, 15, 32), (2, 3, 4, 5)), ((10, 21, 32), (3, 5, 2, 7))) 2 (60, 20, 5, 1)
+(((8, 15, 32), (2, 3, 4, 5)), ((10, 21, 32), (3, 5, 2, 7))) 2 (60, 20, 5, 1)
+work/dec01-nightly/lib/python3.13/site-packages/torch/_dynamo/pgo.py:605: UserWarning: dynamo_pgo force disabled by torch.compiler.config.force_disable_caches
+  warn_once(
+work/dec01-nightly/lib/python3.13/site-packages/torch/_dynamo/pgo.py:605: UserWarning: dynamo_pgo force disabled by torch.compiler.config.force_disable_caches
+  warn_once(
+queued us per call, roundtrip/direct: 53.09 30.37
+(((40, 84, 256), (5, 8, 12, 7)), ((42, 120, 128), (5, 7, 12, 12))) 2 (672, 84, 7, 1)
+(((40, 84, 256), (5, 8, 12, 7)), ((42, 120, 128), (5, 7, 12, 12))) 1 (672, 84, 7, 1)
+queued us per call, roundtrip/direct: 118.0 93.13

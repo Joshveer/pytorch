@@ -1,0 +1,119 @@
+test_complex_nan_guard_checks_other_component (test_recompiles.FloatGuardBitwiseTests.test_complex_nan_guard_checks_other_component) ... ok
+test_nan_float_does_not_recompile (test_recompiles.FloatGuardBitwiseTests.test_nan_float_does_not_recompile) ... ok
+test_nan_sign_recompiles_and_is_correct (test_recompiles.FloatGuardBitwiseTests.test_nan_sign_recompiles_and_is_correct) ... ok
+test_neg_zero_recompiles_and_is_correct (test_recompiles.FloatGuardBitwiseTests.test_neg_zero_recompiles_and_is_correct) ... ok
+test_aliasing_guard_failure_with_unavailable_dict_tensor_source (test_recompiles.RecompileTests.test_aliasing_guard_failure_with_unavailable_dict_tensor_source) ... ok
+test_aliasing_guard_failure_with_unavailable_list_tensor_source (test_recompiles.RecompileTests.test_aliasing_guard_failure_with_unavailable_list_tensor_source) ... ok
+test_aliasing_guard_failures (test_recompiles.RecompileTests.test_aliasing_guard_failures) ... ok
+test_aliasing_guard_failures_with_globals (test_recompiles.RecompileTests.test_aliasing_guard_failures_with_globals) ... ok
+test_aliasing_guard_recompile_reason_with_mixed_source_errors (test_recompiles.RecompileTests.test_aliasing_guard_recompile_reason_with_mixed_source_errors) ... ok
+test_aliasing_guard_recompile_reason_with_unavailable_sources (test_recompiles.RecompileTests.test_aliasing_guard_recompile_reason_with_unavailable_sources) ... ok
+test_ambient_autocast_recompile (test_recompiles.RecompileTests.test_ambient_autocast_recompile) ... ok
+test_autocast_constant_fold (test_recompiles.RecompileTests.test_autocast_constant_fold) ... ok
+test_automatic_dynamic_on_closed_ints (test_recompiles.RecompileTests.test_automatic_dynamic_on_closed_ints) ... ok
+test_automatic_dynamic_reduce_recompiles (test_recompiles.RecompileTests.test_automatic_dynamic_reduce_recompiles) ... ok
+test_automatic_dynamic_shapes_mark_as_unbacked (test_recompiles.RecompileTests.test_automatic_dynamic_shapes_mark_as_unbacked) ... ok
+test_automatic_dynamic_tensor_scalar_change (test_recompiles.RecompileTests.test_automatic_dynamic_tensor_scalar_change) ... ok
+test_cache_entry_invalidated_during_its_own_guard_eval (test_recompiles.RecompileTests.test_cache_entry_invalidated_during_its_own_guard_eval) ... ok
+test_class_function_attr_mutation_recompiles_mutation_code_inherited_False (test_recompiles.RecompileTests.test_class_function_attr_mutation_recompiles_mutation_code_inherited_False) ... ok
+test_class_function_attr_mutation_recompiles_mutation_code_inherited_True (test_recompiles.RecompileTests.test_class_function_attr_mutation_recompiles_mutation_code_inherited_True) ... ok
+test_class_function_attr_mutation_recompiles_mutation_rebind_inherited_False (test_recompiles.RecompileTests.test_class_function_attr_mutation_recompiles_mutation_rebind_inherited_False) ... ok
+test_class_function_attr_mutation_recompiles_mutation_rebind_inherited_True (test_recompiles.RecompileTests.test_class_function_attr_mutation_recompiles_mutation_rebind_inherited_True) ... ok
+test_dunder_call_recompile (test_recompiles.RecompileTests.test_dunder_call_recompile) ... ok
+test_dynamic_contiguous_view_reuses_graph (test_recompiles.RecompileTests.test_dynamic_contiguous_view_reuses_graph) ... ok
+test_dynamic_shape_parameter_recompile (test_recompiles.RecompileTests.test_dynamic_shape_parameter_recompile) ... ok
+test_nn_module_method_mutation_recompiles_method___call___mutation_code (test_recompiles.RecompileTests.test_nn_module_method_mutation_recompiles_method___call___mutation_code) ... ok
+test_nn_module_method_mutation_recompiles_method___call___mutation_rebind (test_recompiles.RecompileTests.test_nn_module_method_mutation_recompiles_method___call___mutation_rebind) ... ok
+test_nn_module_method_mutation_recompiles_method_forward_mutation_code (test_recompiles.RecompileTests.test_nn_module_method_mutation_recompiles_method_forward_mutation_code) ... ok
+test_nn_module_method_mutation_recompiles_method_forward_mutation_rebind (test_recompiles.RecompileTests.test_nn_module_method_mutation_recompiles_method_forward_mutation_rebind) ... ok
+test_nn_module_method_mutation_recompiles_method_helper_mutation_code (test_recompiles.RecompileTests.test_nn_module_method_mutation_recompiles_method_helper_mutation_code) ... ok
+test_nn_module_method_mutation_recompiles_method_helper_mutation_rebind (test_recompiles.RecompileTests.test_nn_module_method_mutation_recompiles_method_helper_mutation_rebind) ... ok
+test_no_recompile_over_unused_objects (test_recompiles.RecompileTests.test_no_recompile_over_unused_objects) ... ok
+test_no_recursive_compile_after_cache_limit_hit (test_recompiles.RecompileTests.test_no_recursive_compile_after_cache_limit_hit) ... W1211 22:18:05.924000 35352 torch/_dynamo/convert_frame.py:1910] [0/2] torch._dynamo hit config.recompile_limit (2)
+W1211 22:18:05.924000 35352 torch/_dynamo/convert_frame.py:1910] [0/2]    function: 'f' (work/reshape-investigation/acceptance/upstream/test/dynamo/test_recompiles.py:752)
+W1211 22:18:05.924000 35352 torch/_dynamo/convert_frame.py:1910] [0/2]    last reason: 0/1: n == 1                                                   # x = x + n  # reshape-investigation/acceptance/upstream/test/dynamo/test_recompiles.py:753 in f
+W1211 22:18:05.924000 35352 torch/_dynamo/convert_frame.py:1910] [0/2] User stack trace:
+W1211 22:18:05.924000 35352 torch/_dynamo/convert_frame.py:1910] [0/2]   File "work/reshape-investigation/acceptance/upstream/test/dynamo/test_recompiles.py", line 753, in f
+W1211 22:18:05.924000 35352 torch/_dynamo/convert_frame.py:1910] [0/2]     x = x + n
+W1211 22:18:05.924000 35352 torch/_dynamo/convert_frame.py:1910] [0/2] To log all recompilation reasons, use TORCH_LOGS="recompiles".
+W1211 22:18:05.924000 35352 torch/_dynamo/convert_frame.py:1910] [0/2] To diagnose recompilation issues, see https://docs.pytorch.org/docs/main/user_guide/torch_compiler/compile/programming_model.recompilation.html
+ok
+test_object_alias_relation_guards_without_lambda (test_recompiles.RecompileTests.test_object_alias_relation_guards_without_lambda) ... ok
+test_out_variant_does_not_overrecompile (test_recompiles.RecompileTests.test_out_variant_does_not_overrecompile) ... ok
+test_recompiles_true_false_flop (test_recompiles.RecompileTests.test_recompiles_true_false_flop) ... ok
+test_run_mode_after_cache_limit_hit (test_recompiles.RecompileTests.test_run_mode_after_cache_limit_hit) ... W1211 22:18:06.098000 35352 torch/_dynamo/convert_frame.py:1910] [0/2] torch._dynamo hit config.recompile_limit (2)
+W1211 22:18:06.098000 35352 torch/_dynamo/convert_frame.py:1910] [0/2]    function: 'f' (work/reshape-investigation/acceptance/upstream/test/dynamo/test_recompiles.py:788)
+W1211 22:18:06.098000 35352 torch/_dynamo/convert_frame.py:1910] [0/2]    last reason: 0/1: n == 1                                                   # x = x + n  # reshape-investigation/acceptance/upstream/test/dynamo/test_recompiles.py:789 in f
+W1211 22:18:06.098000 35352 torch/_dynamo/convert_frame.py:1910] [0/2] User stack trace:
+W1211 22:18:06.098000 35352 torch/_dynamo/convert_frame.py:1910] [0/2]   File "work/reshape-investigation/acceptance/upstream/test/dynamo/test_recompiles.py", line 789, in f
+W1211 22:18:06.098000 35352 torch/_dynamo/convert_frame.py:1910] [0/2]     x = x + n
+W1211 22:18:06.098000 35352 torch/_dynamo/convert_frame.py:1910] [0/2] To log all recompilation reasons, use TORCH_LOGS="recompiles".
+W1211 22:18:06.098000 35352 torch/_dynamo/convert_frame.py:1910] [0/2] To diagnose recompilation issues, see https://docs.pytorch.org/docs/main/user_guide/torch_compiler/compile/programming_model.recompilation.html
+ok
+test_simple_module_recompile (test_recompiles.RecompileTests.test_simple_module_recompile) ... ok
+test_storage_offset_does_not_recompile (test_recompiles.RecompileTests.test_storage_offset_does_not_recompile) ... FAIL
+test_storage_offset_zero_branch_guards (test_recompiles.RecompileTests.test_storage_offset_zero_branch_guards) ... FAIL
+test_tensorify_python_builtin_mul_does_not_recompile (test_recompiles.RecompileTests.test_tensorify_python_builtin_mul_does_not_recompile) ... ok
+test_tensorify_python_builtin_pow_does_not_recompile (test_recompiles.RecompileTests.test_tensorify_python_builtin_pow_does_not_recompile) ... ok
+test_unmutated_method_does_not_recompile (test_recompiles.RecompileTests.test_unmutated_method_does_not_recompile) ... ok
+
+======================================================================
+FAIL: test_storage_offset_does_not_recompile (test_recompiles.RecompileTests.test_storage_offset_does_not_recompile)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "work/upstream-dec10/lib/python3.13/site-packages/torch/testing/_internal/common_utils.py", line 4423, in wrapper
+    method(*args, **kwargs)
+    ~~~~~~^^^^^^^^^^^^^^^^^
+  File "work/reshape-investigation/acceptance/upstream/test/dynamo/test_recompiles.py", line 1162, in test_storage_offset_does_not_recompile
+    self.assertEqual(cnt.frame_count, 1)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "work/upstream-dec10/lib/python3.13/site-packages/torch/_dynamo/test_case.py", line 157, in assertEqual
+    return super().assertEqual(x, y, *args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "work/upstream-dec10/lib/python3.13/site-packages/torch/testing/_internal/common_utils.py", line 5480, in assertEqual
+    raise error_metas.pop()[0].to_error(  # type: ignore[index]
+    ...<4 lines>...
+    )
+AssertionError: Scalars are not equal!
+
+Expected 1 but got 3.
+Absolute difference: 2
+Relative difference: 2.0
+
+To execute this test, run the following from the base repo dir:
+    python test/dynamo/test_recompiles.py RecompileTests.test_storage_offset_does_not_recompile
+
+This message can be suppressed by setting PYTORCH_PRINT_REPRO_ON_FAILURE=0
+
+======================================================================
+FAIL: test_storage_offset_zero_branch_guards (test_recompiles.RecompileTests.test_storage_offset_zero_branch_guards)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "work/upstream-dec10/lib/python3.13/site-packages/torch/testing/_internal/common_utils.py", line 4423, in wrapper
+    method(*args, **kwargs)
+    ~~~~~~^^^^^^^^^^^^^^^^^
+  File "work/reshape-investigation/acceptance/upstream/test/dynamo/test_recompiles.py", line 1179, in test_storage_offset_zero_branch_guards
+    self.assertEqual(cnt.frame_count, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "work/upstream-dec10/lib/python3.13/site-packages/torch/_dynamo/test_case.py", line 157, in assertEqual
+    return super().assertEqual(x, y, *args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "work/upstream-dec10/lib/python3.13/site-packages/torch/testing/_internal/common_utils.py", line 5480, in assertEqual
+    raise error_metas.pop()[0].to_error(  # type: ignore[index]
+    ...<4 lines>...
+    )
+AssertionError: Scalars are not equal!
+
+Expected 2 but got 3.
+Absolute difference: 1
+Relative difference: 0.5
+
+To execute this test, run the following from the base repo dir:
+    python test/dynamo/test_recompiles.py RecompileTests.test_storage_offset_zero_branch_guards
+
+This message can be suppressed by setting PYTORCH_PRINT_REPRO_ON_FAILURE=0
+
+----------------------------------------------------------------------
+Ran 42 tests in 1.388s
+
+FAILED (failures=2)

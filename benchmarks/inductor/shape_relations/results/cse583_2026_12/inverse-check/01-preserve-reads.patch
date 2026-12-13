@@ -1,0 +1,46 @@
+--- a/torch/_inductor/fx_passes/post_grad.py
++++ b/torch/_inductor/fx_passes/post_grad.py
+@@ -1486,6 +1486,14 @@
+     if cat_items_args_order != list(range(len(split_sizes))):
+         return False
+ 
++    # A strided read may observe the cat's offset, and a pointwise user
++    # may propagate its strides to a later strided read.
++    if not same_tensor_meta(
++        cat_node,
++        match.kwargs["input_"],
++        skip_storage_offset=not _depends_on_storage_offset(cat_node),
++    ):
++        return False
+     # The cat is a fresh copy of the input, like a clone in remove_noop_ops.
+     return not _aliased_by_writing_op(cat_node, [match.kwargs["input_"]])
+ 
+--- a/test/inductor/test_pattern_matcher.py
++++ b/test/inductor/test_pattern_matcher.py
+@@ -1428,6 +1428,26 @@
+         self.assertEqual(result, fn(x))
+         self.assertGreaterEqual(counters["inductor"]["pattern_matcher_count"], 1)
+ 
++    def test_splitwithsizes_cat_storage_relative_read(self):
++        def fn(x):
++            joined = torch.cat(x.split([2, 2], dim=1), dim=1)
++            return joined.as_strided((4,), (1,), 0) + 1
++
++        compiled = torch.compile(fn, fullgraph=True, dynamic=False)
++        for x in (
++            torch.arange(20.0, device=GPU_TYPE).view(5, 4)[1:],
++            torch.arange(16.0, device=GPU_TYPE).view(4, 4).t(),
++        ):
++            self.assertEqual(compiled(x), fn(x))
++
++    def test_splitwithsizes_cat_pointwise_layout(self):
++        def fn(x):
++            joined = torch.cat(x.split([2, 2], dim=1), dim=1)
++            return joined.sin().as_strided((4,), (1,), 0) + 1
++
++        x = torch.arange(16.0, device=GPU_TYPE).view(4, 4).t()
++        self.assertEqual(torch.compile(fn, fullgraph=True, dynamic=False)(x), fn(x))
++
+     def test_splitwithsizes_cat(self):
+         # Good case
+         def fn(a):

@@ -1,0 +1,7 @@
+{
+  "version": "2.17.0.dev20261210",
+  "revision": "6cde747d96b3423596104a501758e98906c2521b",
+  "refs": "narrow/torch/_refs/__init__.py",
+  "device": true,
+  "torch_native": "_C.cpython-313-darwin.so"
+}

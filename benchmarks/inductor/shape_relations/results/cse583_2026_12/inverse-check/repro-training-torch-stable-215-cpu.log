@@ -1,0 +1,16 @@
+2.15.0 cpu
+eager 126.0 [8.0, 10.0, 12.0, 14.0]
+compiled 14.0 [0.0, 2.0, 4.0, 6.0]
+Traceback (most recent call last):
+  File "outputs/project-eval/inverse-check/training_repro.py", line 20, in <module>
+    torch.testing.assert_close((actual, grad), (expected, ref_grad))
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "work/torch-stable-215/lib/python3.13/site-packages/torch/testing/_comparison.py", line 1689, in assert_close
+    raise error_metas[0].to_error(msg)
+AssertionError: Scalars are not close!
+
+Expected 126.0 but got 14.0.
+Absolute difference: 112.0 (up to 1e-05 allowed)
+Relative difference: 0.8888888888888888 (up to 1.3e-06 allowed)
+
+The failure occurred for item [0]

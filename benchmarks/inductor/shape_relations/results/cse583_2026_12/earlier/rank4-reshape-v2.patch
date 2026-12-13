@@ -1,0 +1,161 @@
+diff --git a/test/inductor/test_shape_relation_fusion.py b/test/inductor/test_shape_relation_fusion.py
+index 03df4db9..56bd9c6a 100644
+--- a/test/inductor/test_shape_relation_fusion.py
++++ b/test/inductor/test_shape_relation_fusion.py
+@@ -331,6 +331,8 @@ class TestSplitHeadFusion(TestCase):
+             ((6, 10), (3, 4, 5)),
+             ((3, 4, 5), (6, 10)),
+             ((3, 4, 10), (2, 5, 12)),
++            ((8, 15), (2, 3, 4, 5)),
++            ((2, 3, 4, 5), (8, 15)),
+         ],
+     )
+     def test_dynamic_reshape_reduction_epilogue(self, device, source, target):
+@@ -352,6 +354,10 @@ class TestSplitHeadFusion(TestCase):
+             actual, codes = run_and_get_code(compiled, x, y)
+             self.assertEqual(actual, fn(x, y))
+             self.assertEqual(sum(c.count("= async_compile.metal(") for c in codes), 1)
++            self.assertRegex("\n".join(codes), r"if \(r0_index == 0\) out_ptr\d+\[")
++            if len(source) == 2 and len(target) == 4:
++                self.assertEqual(actual.stride(), fn(x, y).stride())
++                self.assertRegex("\n".join(codes), r"out_ptr\d+\[x\d+\] =")
+ 
+             # The backward graph may not receive all the outer shape symbols.
+             x.requires_grad_()
+@@ -361,6 +367,33 @@ class TestSplitHeadFusion(TestCase):
+             expected = torch.autograd.grad(fn(x, y), (x, y), weights)
+             self.assertEqual(actual, expected)
+ 
++    @parametrize("layout", ["offset", "transpose", "singleton", "empty"])
++    def test_dynamic_rank4_reshape_layout(self, device, layout):
++        def fn(x, target):
++            return x.reshape(target.shape)
++
++        x = torch.randn(9, 15, device=device)[1:]
++        target_shape = (2, 3, 4, 5)
++        if layout == "transpose":
++            x = x.T
++        elif layout == "singleton":
++            target_shape = (1, 3, 8, 5)
++        elif layout == "empty":
++            x = x[:0]
++            target_shape = (0, 3, 4, 5)
++        target = torch.empty(target_shape, device=device)
++        for tensor in (x, target):
++            for dim, size in enumerate(tensor.shape):
++                if size > 1:
++                    torch._dynamo.mark_dynamic(tensor, dim)
++        torch._dynamo.reset()
++        expected = fn(x, target)
++        actual = torch.compile(fn, fullgraph=True)(x, target)
++        self.assertEqual(actual, expected)
++        self.assertEqual(actual.stride(), expected.stride())
++        self.assertEqual(actual.storage_offset(), expected.storage_offset())
++        self.assertEqual(torch._C._is_alias_of(actual, x), torch._C._is_alias_of(expected, x))
++
+     def test_one_dynamic_softmax_split_kernel(self, device):
+         if torch.device(device).type == "cpu":
+             self.skipTest("Kernel-count regression is for SIMD GPU backends")
+diff --git a/torch/_inductor/codegen/mps.py b/torch/_inductor/codegen/mps.py
+index 85cb38b4..f817f16e 100644
+--- a/torch/_inductor/codegen/mps.py
++++ b/torch/_inductor/codegen/mps.py
+@@ -703,12 +703,12 @@ class MetalKernel(SIMDKernel):
+             atomic_type = f"c10::metal::AtomicType<{dtype_str}>"
+             cast_var = f"reinterpret_cast<device {atomic_type}::type *>({var})"
+             line = f"{atomic_type}::atomic_add({cast_var}, {self.index_to_str(index)}, {cast_val});"
+-            # Past the reduction every thread holds the same value, so only one may accumulate it
+-            if self.features.is_reduction() and not self.inside_reduction:
+-                reduction_dim = next(t for t in self.range_trees if t.is_reduction)
+-                line = f"if ({reduction_dim.name} == 0) {line}"
+         else:
+             raise RuntimeError(f"Unimplemented store mode {mode}")
++        # Past the reduction all lanes address the same output, so only one stores.
++        if self.features.is_reduction() and not self.inside_reduction:
++            reduction_dim = next(t for t in self.range_trees if t.is_reduction)
++            line = f"if ({reduction_dim.name} == 0) {line}"
+         if self.inside_reduction:
+             self.compute.writeline(DeferredLine(name, line))
+         else:
+diff --git a/torch/_inductor/codegen/simd.py b/torch/_inductor/codegen/simd.py
+index 4087b9e1..5425d643 100644
+--- a/torch/_inductor/codegen/simd.py
++++ b/torch/_inductor/codegen/simd.py
+@@ -904,7 +904,7 @@ class SIMDKernel(Kernel[CSEVariableType], Generic[CSEVariableType]):
+         current_group = 0
+         for length_group in lengths:
+             # Use the node's factorization when splitting this same flat domain.
+-            if 1 <= len(length_group) <= 3 and current_group < len(remaining):
++            if 1 <= len(length_group) <= 4 and current_group < len(remaining):
+                 extent = sympy_product(length_group)
+                 if sv.known_equal_shape_products(remaining[current_group], extent):
+                     remaining[current_group] = extent
+diff --git a/torch/_inductor/scheduler.py b/torch/_inductor/scheduler.py
+index dc5ca91e..6ca56fac 100644
+--- a/torch/_inductor/scheduler.py
++++ b/torch/_inductor/scheduler.py
+@@ -11450,8 +11450,8 @@ class Scheduler:
+             or read.mode is not None
+             or write.mode is not None
+             # Loop normalization can collapse a multidimensional access to one axis.
+-            or not 1 <= len(read.size) <= 3
+-            or not 1 <= len(write.size) <= 3
++            or not 1 <= len(read.size) <= 4
++            or not 1 <= len(write.size) <= 4
+             or read.size == write.size
+             or (
+                 reduction_width is not None
+diff --git a/torch/_inductor/sizevars.py b/torch/_inductor/sizevars.py
+index 0c5beae2..42d0868e 100644
+--- a/torch/_inductor/sizevars.py
++++ b/torch/_inductor/sizevars.py
+@@ -678,12 +678,12 @@ class SizeVarAllocator:
+         return statically_known_true(self.shape_env, expr)
+ 
+     def known_equal_shape_products(self, left: Expr, right: Expr) -> bool:
+-        """Read an existing equality between differently factored 2-D or 3-D extents."""
++        """Read an existing equality between products of two to four axes."""
+         if not (
+             isinstance(left, sympy.Mul)
+             and isinstance(right, sympy.Mul)
+-            and 2 <= len(left.args) <= 3
+-            and 2 <= len(right.args) <= 3
++            and 2 <= len(left.args) <= 4
++            and 2 <= len(right.args) <= 4
+             and all(s.is_Symbol for s in (*left.args, *right.args))
+         ):
+             return False
+diff --git a/torch/_refs/__init__.py b/torch/_refs/__init__.py
+index a73a964b..466af183 100644
+--- a/torch/_refs/__init__.py
++++ b/torch/_refs/__init__.py
+@@ -4254,7 +4254,8 @@ def _reshape_view_helper(a: TensorLikeType, *shape, allow_copy: bool) -> TensorL
+         else:
+             return _a
+ 
+-    if is_contiguous_or_false(a):
++    contiguous = is_contiguous_or_false(a)
++    if contiguous:
+         # Special-cases for nd_to_1d
+         if len(shape) == 1 and a.ndim > 1:
+             return torch.as_strided(a, [a.numel()], [1])
+@@ -4270,7 +4271,18 @@ def _reshape_view_helper(a: TensorLikeType, *shape, allow_copy: bool) -> TensorL
+         lambda: f"Could not reshape a tensor with shape {a.shape} as a tensor with shape {shape}!",
+     )
+ 
+-    # Handles general case: a 1+D tensor reshaped into a distinct 1+D shape
++    # Express the contiguous strides in target dimensions so a reduction
++    # epilogue can index its reshaped output with a single flat offset.
++    if (
++        contiguous
++        and a.ndim == 2
++        and len(shape) == 4
++        and builtins.any(isinstance(s, torch.SymInt) for s in shape)
++    ):
++        from torch.fx.experimental.symbolic_shapes import statically_known_true
++
++        if builtins.all(statically_known_true(s > 1) for s in (*a.shape, *shape)):
++            return torch.as_strided(a, shape, utils.make_contiguous_strides_for(shape))
+     return _reshape_view_helper_core_alg(a, shape, allow_copy)
+ 
+ 

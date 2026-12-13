@@ -1,0 +1,23 @@
+test_dynamic_reshape_reduction_epilogue_source0_target0_mps (__main__.TestSplitHeadFusionMPS.test_dynamic_reshape_reduction_epilogue_source0_target0_mps) ... work/rank4-final/lib/python3.13/site-packages/torch/_dynamo/pgo.py:605: UserWarning: dynamo_pgo force disabled by torch.compiler.config.force_disable_caches
+  warn_once(
+ok
+test_dynamic_reshape_reduction_epilogue_source1_target1_mps (__main__.TestSplitHeadFusionMPS.test_dynamic_reshape_reduction_epilogue_source1_target1_mps) ... work/rank4-final/lib/python3.13/site-packages/torch/_dynamo/pgo.py:605: UserWarning: dynamo_pgo force disabled by torch.compiler.config.force_disable_caches
+  warn_once(
+ok
+test_dynamic_reshape_reduction_epilogue_source2_target2_mps (__main__.TestSplitHeadFusionMPS.test_dynamic_reshape_reduction_epilogue_source2_target2_mps) ... work/rank4-final/lib/python3.13/site-packages/torch/_dynamo/pgo.py:605: UserWarning: dynamo_pgo force disabled by torch.compiler.config.force_disable_caches
+  warn_once(
+ok
+test_dynamic_reshape_reduction_epilogue_source3_target3_mps (__main__.TestSplitHeadFusionMPS.test_dynamic_reshape_reduction_epilogue_source3_target3_mps) ... work/rank4-final/lib/python3.13/site-packages/torch/_dynamo/pgo.py:605: UserWarning: dynamo_pgo force disabled by torch.compiler.config.force_disable_caches
+  warn_once(
+ok
+test_dynamic_reshape_reduction_epilogue_source4_target4_mps (__main__.TestSplitHeadFusionMPS.test_dynamic_reshape_reduction_epilogue_source4_target4_mps) ... work/rank4-final/lib/python3.13/site-packages/torch/_dynamo/pgo.py:605: UserWarning: dynamo_pgo force disabled by torch.compiler.config.force_disable_caches
+  warn_once(
+ok
+test_dynamic_reshape_reduction_epilogue_source5_target5_mps (__main__.TestSplitHeadFusionMPS.test_dynamic_reshape_reduction_epilogue_source5_target5_mps) ... work/rank4-final/lib/python3.13/site-packages/torch/_dynamo/pgo.py:605: UserWarning: dynamo_pgo force disabled by torch.compiler.config.force_disable_caches
+  warn_once(
+ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 11.121s
+
+OK

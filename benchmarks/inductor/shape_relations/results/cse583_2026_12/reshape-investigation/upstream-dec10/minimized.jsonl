@@ -1,0 +1,16 @@
+{"device": "mps", "fn": "view", "grad": "yes", "shape": [5, 8, 12, 7], "actual": [672, 84, 7, 1], "expect": [672, 84, 7, 1], "miss": 0, "hits": 0}
+{"device": "mps", "fn": "view", "grad": "yes", "shape": [2, 3, 4, 5], "actual": [60, 20, 5, 1], "expect": [60, 20, 5, 1], "miss": 0, "hits": 0}
+{"device": "mps", "fn": "view", "grad": "no", "shape": [5, 8, 12, 7], "actual": [672, 84, 7, 1], "expect": [672, 84, 7, 1], "miss": 0, "hits": 0}
+{"device": "mps", "fn": "view", "grad": "no", "shape": [2, 3, 4, 5], "actual": [60, 20, 5, 1], "expect": [60, 20, 5, 1], "miss": 0, "hits": 0}
+{"device": "mps", "fn": "add", "grad": "yes", "shape": [5, 8, 12, 7], "actual": [672, 84, 7, 1], "expect": [672, 84, 7, 1], "miss": 0, "hits": 0}
+{"device": "mps", "fn": "add", "grad": "yes", "shape": [2, 3, 4, 5], "actual": [48, 12, 3, 1], "expect": [60, 20, 5, 1], "miss": 44, "hits": 1}
+{"device": "mps", "fn": "add", "grad": "no", "shape": [5, 8, 12, 7], "actual": [672, 84, 7, 1], "expect": [672, 84, 7, 1], "miss": 0, "hits": 0}
+{"device": "mps", "fn": "add", "grad": "no", "shape": [2, 3, 4, 5], "actual": [60, 20, 5, 1], "expect": [60, 20, 5, 1], "miss": 0, "hits": 0}
+{"device": "mps", "fn": "sine", "grad": "yes", "shape": [5, 8, 12, 7], "actual": [672, 84, 7, 1], "expect": [672, 84, 7, 1], "miss": 0, "hits": 0}
+{"device": "mps", "fn": "sine", "grad": "yes", "shape": [2, 3, 4, 5], "actual": [60, 20, 5, 1], "expect": [60, 20, 5, 1], "miss": 0, "hits": 0}
+{"device": "mps", "fn": "sine", "grad": "no", "shape": [5, 8, 12, 7], "actual": [672, 84, 7, 1], "expect": [672, 84, 7, 1], "miss": 0, "hits": 0}
+{"device": "mps", "fn": "sine", "grad": "no", "shape": [2, 3, 4, 5], "actual": [60, 20, 5, 1], "expect": [60, 20, 5, 1], "miss": 0, "hits": 0}
+{"device": "mps", "fn": "sum", "grad": "yes", "shape": [5, 8, 12, 7], "actual": [672, 84, 7, 1], "expect": [672, 84, 7, 1], "miss": 0, "hits": 0}
+{"device": "mps", "fn": "sum", "grad": "yes", "shape": [2, 3, 4, 5], "actual": [48, 12, 3, 1], "expect": [60, 20, 5, 1], "miss": 44, "hits": 1}
+{"device": "mps", "fn": "sum", "grad": "no", "shape": [5, 8, 12, 7], "actual": [672, 84, 7, 1], "expect": [672, 84, 7, 1], "miss": 0, "hits": 0}
+{"device": "mps", "fn": "sum", "grad": "no", "shape": [2, 3, 4, 5], "actual": [60, 20, 5, 1], "expect": [60, 20, 5, 1], "miss": 0, "hits": 0}

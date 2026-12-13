@@ -1,0 +1,27 @@
+Runtime 2.17.0.dev20261210 6cde747d96b3423596104a501758e98906c2521b module work/guard-fix/torch/fx/experimental/symbolic_shapes.py
+test_deserialize_symexpr_add_backed_var_to_val_symbol (__main__.TestGuardsExpressions.test_deserialize_symexpr_add_backed_var_to_val_symbol) ... ok
+test_deserialize_symexpr_float_hint_not_truncated (__main__.TestGuardsExpressions.test_deserialize_symexpr_float_hint_not_truncated) ... ok
+test_deserialize_symexpr_float_symbol (__main__.TestGuardsExpressions.test_deserialize_symexpr_float_symbol) ... ok
+test_deserialize_symexpr_keeps_symbolic (__main__.TestGuardsExpressions.test_deserialize_symexpr_keeps_symbolic) ... ok
+test_deserialize_symexpr_max_min_installs_no_guard (__main__.TestGuardsExpressions.test_deserialize_symexpr_max_min_installs_no_guard) ... ok
+test_deserialize_symexpr_replay_under_translation_validation (__main__.TestGuardsExpressions.test_deserialize_symexpr_replay_under_translation_validation) ... ok
+test_deserialize_symexpr_resolves_sympy_interp_names (__main__.TestGuardsExpressions.test_deserialize_symexpr_resolves_sympy_interp_names) ... ok
+test_deserialize_symexpr_singleton_int_symbol (__main__.TestGuardsExpressions.test_deserialize_symexpr_singleton_int_symbol) ... ok
+test_deserialize_symexpr_unbacked_int_symbol (__main__.TestGuardsExpressions.test_deserialize_symexpr_unbacked_int_symbol) ... ok
+test_deserialize_symexpr_unregistered_symbol_is_descriptive (__main__.TestGuardsExpressions.test_deserialize_symexpr_unregistered_symbol_is_descriptive) ... ok
+test_guard_or_false (__main__.TestGuardsExpressions.test_guard_or_false) ... ok
+test_guard_or_true (__main__.TestGuardsExpressions.test_guard_or_true) ... ok
+test_guards_disjunction (__main__.TestGuardsExpressions.test_guards_disjunction) ... ok
+test_guards_float_div (__main__.TestGuardsExpressions.test_guards_float_div) ... ok
+test_guards_float_print (__main__.TestGuardsExpressions.test_guards_float_print) ... ok
+test_guards_gt_lt (__main__.TestGuardsExpressions.test_guards_gt_lt) ... ok
+test_python_mod_padding_no_recompile (__main__.TestGuardsExpressions.test_python_mod_padding_no_recompile)
+Test that padding with PythonMod and slicing back to original size ... ok
+test_remove_symbols_without_guarding (__main__.TestGuardsExpressions.test_remove_symbols_without_guarding) ... ok
+test_size_comparison_no_recompile (__main__.TestGuardsExpressions.test_size_comparison_no_recompile)
+Test that size comparisons don't cause recompilation. ... ok
+
+----------------------------------------------------------------------
+Ran 19 tests in 7.455s
+
+OK

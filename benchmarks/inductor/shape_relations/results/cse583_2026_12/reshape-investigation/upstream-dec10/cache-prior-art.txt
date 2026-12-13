@@ -1,0 +1,16 @@
+PyTorch cache guard prior art · checked 11 December 2026
+
+The local failure matches open issue #207098, filed 30 November. The reporter demonstrated the operator-precedence bug with a CPU guard example and an MPS backward failure. Python evaluates “A and x or y and B” as “(A and x) or (y and B)”. One true branch can therefore bypass other required guards.
+https://github.com/pytorch/pytorch/issues/207098
+
+The additional evidence here is a short forward-only example with gradients enabled. On nightly 6cde747d, x.reshape(y.shape) + y produced 44 wrong elements out of 120 on both CPU and MPS. Five individual predicates failed (27 total on CPU, 30 on MPS) while the combined guard returned true. Grouping each predicate rejected the hit, restored strides (60, 20, 5, 1) and eliminated all 44 mismatches. See minimize.py, guard_diagnostic.py and guard-{cpu,mps}-{stock,fix}.txt. The original amax reproduction and cache logs show the same wrong strides.
+
+Current main still joins these predicates without grouping at the checked revision. A search of PyTorch issues, PRs and commit messages found no linked fix for #207098 or duplicate of this exact reshape example. Main was inspected at source level. The execution evidence above is from the nightly.
+https://github.com/pytorch/pytorch/blob/9609a0b36d7e52416e66461afaf9c2ee2a7e76a5/torch/fx/experimental/symbolic_shapes.py#L7152-L7175
+
+Related landed changes cover other failure modes. #194420 preserves symbolic strides for saved backward activations. #205064 guards input storage overlap for mutated inputs. The minimized example uses disjoint, unmutated inputs and fails in forward. Upstream #128482 added targeted tests of the guard-expression helpers and provides a useful regression-test precedent.
+https://github.com/pytorch/pytorch/commit/a36dd9957c0ef7fd40fcce2c20c53d2cfeed450f
+https://github.com/pytorch/pytorch/commit/61c98b7063ed46a7e028e016fb6fd5888c56ea8f
+https://github.com/pytorch/pytorch/commit/b4a7b543e556c8b3543a20c4c966c2d3a5304d7c
+
+For upstream review, attach the forward reproduction and a failing guard-composition test to #207098 after checking for new work. A previously serialized guard can survive a change to its producer, so test a warm pre-fix cache as well as a fresh one.

@@ -1,0 +1,294 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CSE 583 · Dynamic shape fusion</title>
+<style>
+body{font:16px/1.5 system-ui;color:#172e38;max-width:1100px;margin:4vw auto;padding:0 24px}
+p{max-width:84ch} h1,h2{line-height:1.15;letter-spacing:-.025em}h2{margin-top:2em}
+small{color:#47626b}table{font-size:14px;border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+td,th{padding:6px 9px;border-bottom:1px solid #d5e1e1;text-align:right;white-space:nowrap}
+td:first-child,th:first-child{text-align:left}th{background:#eaf1f2}section{overflow-x:auto}
+.good{color:#006450;background:#e1f6ec}.bad{color:#912b14;background:#ffede6}
+@media print{body{margin:0;font-size:11pt}table{font-size:8pt}h2{break-after:avoid}tr{break-inside:avoid}section{overflow:visible}}
+</style><small>CSE 583 · 11 DECEMBER 2026 · INDUCTOR</small>
+<h1>How much does dynamic-shape fusion help?</h1>
+<nav><a href="course-notes.txt">Course summary</a> · <a href="costs/results.html">Compilation costs</a> · <a href="models/results.html">Decoder inference</a> · <a href="guards.html">Competing guards</a> · <a href="all-gpus.csv">Full CSV</a> · <a href="figures/workloads.pdf">Figure (PDF)</a></nav>
+<p>We compared the project base <b>c7963399</b> with team revision <b>b5a0aeeb</b>. The largest measured gains were in Metal split-head workloads. For medium split-head softmax, the A40 improved from 64.9 to 52.8 µs and Blackwell from 19.1 to 14.6 µs. The same compiler change set hurt Metal reshape performance.</p>
+<p>All forward checks in the main 23-workload suite passed on all three GPUs. FP32 gradients passed on GroupNorm and XSA. Both measured revisions disagreed with eager BF16 XSA gradients on all three devices. Those rows are excluded from speedup comparisons.</p>
+<p><b>Reading the evidence.</b> The main suite compares original and team code. The prototype below is a separate local change. For graphs that mix sizes, the initial shape can determine which optimization gets reused. The <a href="guards.html">guard experiment</a> tests this directly.</p>
+<img style="max-width:100%;width:660px" alt="Primary speedups by device. The following tables give all measurements." src="figures/workloads.png">
+<h2>Latest team revision · 7d193ca6</h2>
+<p>On December 11, Joshveer fixed storage sharing and observable layout in cat/split optimizations. On the M2 we reproduced two failures out of eight cases on b5a0aeeb. One returned incorrect values and one lost storage sharing and failed the stride/offset check. All eight passed on 7d193ca6. These update timings use the initial shape only. Comparing c7963399 with 7d193ca6 in the two-reduction cases, generated definitions went from two to three, while generated launch sites fell from four to three. The 42 static and dynamic comparisons on the update cover the 21 workloads that passed the earlier numerical checks. The A40 and RTX PRO 6000 primary suite remains pinned to b5a0aeeb.</p>
+<p>We compared both team revisions directly in 20 alternating pairs per case. On the six checked workloads the median ratios were 0.989–1.009×, including the linear case. Independent runs against the project baseline can vary considerably. The latest version still produced the slow single-kernel Metal reshape. <a href="updates/7d193ca6/summary.csv">New timings, launch sites and definitions</a> · <a href="updates/7d193ca6/tip-compare.jsonl">Direct comparisons</a></p>
+<h2>Which input dimension matters?</h2>
+<p>On the M2 we held the timed tensor at 2 × 512 × 512. Each run varied which dimensions the compiler treated as unknown. We checked a second input of size 384 along each variable axis before returning to the timed input. With only length dynamic, both compilers already produced one kernel. With width dynamic, the baseline produced two and the team produced one for all three operations.</p>
+<img style="max-width:100%" alt="Length-only speedups of 1.00 to 1.10× compared with width-only speedups of 5.82 to 7.56×" src="figures/dynamic-dimensions.png">
+<p><a href="dimensions/sweep.jsonl">Raw paired runs</a> · <a href="figures/dynamic-dimensions.pdf">Figure (PDF)</a></p>
+<h2>What carried over to a language model?</h2>
+<p>We tested two small, randomly initialized causal decoders on synthetic tokens. Both have two layers, eight heads and 3.74 million parameters. One adds XSA. We changed sequence length while keeping model width fixed. This exercises actual model execution, but several of the microbenchmarks instead vary the hidden width or number of heads.</p>
+<section><table><thead><tr><th>GPU</th><th>Decoder</th><th>Shapes</th><th>Base µs</th><th>Team µs</th><th>Mixed speedup</th><th>Graphs, base → team</th></tr></thead><tbody>
+<tr><td>Apple M2</td><td>decoder</td><td>dynamic</td><td>1084.7</td><td>1083.0</td><td>1.002×</td><td>1 → 1</td></tr>
+<tr><td>Apple M2</td><td>decoder</td><td>static</td><td>1053.2</td><td>1036.1</td><td>1.017×</td><td>3 → 3</td></tr>
+<tr><td>Apple M2</td><td>decoder-xsa</td><td>dynamic</td><td>1092.8</td><td>1094.6</td><td>0.998×</td><td>1 → 1</td></tr>
+<tr><td>Apple M2</td><td>decoder-xsa</td><td>static</td><td>1060.1</td><td>1057.9</td><td>1.002×</td><td>3 → 3</td></tr>
+<tr><td>NVIDIA A40</td><td>decoder</td><td>dynamic</td><td>501.6</td><td>501.7</td><td>1.000×</td><td>1 → 1</td></tr>
+<tr><td>NVIDIA A40</td><td>decoder</td><td>static</td><td>500.8</td><td>492.2</td><td>1.018×</td><td>3 → 3</td></tr>
+<tr><td>NVIDIA A40</td><td>decoder-xsa</td><td>dynamic</td><td>515.5</td><td>510.3</td><td>1.010×</td><td>1 → 1</td></tr>
+<tr><td>NVIDIA A40</td><td>decoder-xsa</td><td>static</td><td>516.5</td><td>543.3</td><td>0.951×</td><td>3 → 3</td></tr>
+</tbody></table></section>
+<p>Here mixed means sequence lengths 128, 64, 256 and 128, at batch size 2. The dynamic M2 and A40 decoder measurements were close to parity. There is no evidence of a large end-to-end gain on those devices. See the <a href="models/results.html">decoder report</a> for fixed lengths and individual passes.</p>
+<h2>Metal validation with alternating runs</h2>
+<p>These are the preferred Metal estimates. Baseline and team processes each ran first in six of 12 randomly ordered pairs, with three warmups and 12 timed calls per block. The control was close to 1×. Values below are medians of blockwise ratios with the middle 50% of those ratios. A separate earlier five-case check using 16 pairs is included in the raw files.</p>
+<section><table><thead><tr><th>Dynamic case</th><th>Base µs</th><th>Team µs</th><th>Paired ratio</th><th>Middle 50%</th></tr></thead><tbody>
+<tr><td>softmax_split-small</td><td>87.0</td><td>43.7</td><td>1.99×</td><td>1.94–2.14</td></tr>
+<tr><td>rmsnorm_split-small</td><td>76.5</td><td>43.6</td><td>1.49×</td><td>1.20–1.84</td></tr>
+<tr><td>layernorm_split-small</td><td>83.3</td><td>47.7</td><td>1.53×</td><td>1.33–1.76</td></tr>
+<tr><td>softmax_split-medium</td><td>1112.9</td><td>176.0</td><td>6.33×</td><td>6.26–6.50</td></tr>
+<tr><td>rmsnorm_split-medium</td><td>1038.5</td><td>186.7</td><td>5.57×</td><td>5.41–5.67</td></tr>
+<tr><td>layernorm_split-medium</td><td>1244.1</td><td>203.8</td><td>5.92×</td><td>5.61–6.28</td></tr>
+<tr><td>softmax_split-large</td><td>19657.3</td><td>1846.0</td><td>10.55×</td><td>10.31–10.72</td></tr>
+<tr><td>rmsnorm_split-large</td><td>18943.3</td><td>2484.8</td><td>7.57×</td><td>7.29–8.08</td></tr>
+<tr><td>layernorm_split-large</td><td>19442.5</td><td>1840.3</td><td>10.60×</td><td>10.14–10.89</td></tr>
+<tr><td>control</td><td>170.4</td><td>172.5</td><td>0.99×</td><td>0.97–1.05</td></tr>
+<tr><td>groupnorm-silu</td><td>894.2</td><td>702.9</td><td>1.27×</td><td>1.14–1.37</td></tr>
+<tr><td>reshape</td><td>114.9</td><td>1024.9</td><td>0.11×</td><td>0.11–0.11</td></tr>
+<tr><td>xsa_unsqueeze-fp32</td><td>48808.6</td><td>44953.2</td><td>1.10×</td><td>1.06–1.11</td></tr>
+<tr><td>xsa_expand-fp32</td><td>53265.4</td><td>28058.9</td><td>1.87×</td><td>1.80–1.92</td></tr>
+<tr><td>amax-256</td><td>168.6</td><td>56.6</td><td>2.97×</td><td>2.88–3.41</td></tr>
+<tr><td>amax-192</td><td>139.0</td><td>152.7</td><td>0.99×</td><td>0.76–1.01</td></tr>
+<tr><td>stats-mixed</td><td>1322.7</td><td>325.4</td><td>4.02×</td><td>3.89–4.28</td></tr>
+<tr><td>products-0</td><td>177.5</td><td>63.5</td><td>2.84×</td><td>2.80–3.03</td></tr>
+<tr><td>products-1</td><td>177.0</td><td>172.8</td><td>1.04×</td><td>0.98–1.06</td></tr>
+<tr><td>linear-opt-in</td><td>149.5</td><td>141.8</td><td>1.05×</td><td>0.59–1.27</td></tr>
+<tr><td>broadcast-scan</td><td>718.4</td><td>93.4</td><td>7.10×</td><td>6.80–8.27</td></tr>
+</tbody></table></section>
+<p><a href="balanced-metal.csv">All 42 alternating comparisons, including static shapes</a></p>
+<h2>All three GPUs · primary runs</h2><p>Each value divides the original runtime by the team runtime on the same device. Values above 1 indicate faster execution. These primary runs grouped workloads by revision. The figure at the top uses the more stable alternating Metal measurements and the original NVIDIA results.</p>
+<section><table><thead><tr><th>Dynamic workload</th><th>M2</th><th>A40</th><th>RTX PRO 6000</th></tr></thead><tbody>
+<tr><td>amax-192</td><td>1.21×</td><td>0.98×</td><td>0.98×</td></tr>
+<tr><td>amax-256</td><td>2.03×</td><td>1.16×</td><td>1.20×</td></tr>
+<tr><td>broadcast-scan</td><td>3.54×</td><td>1.00×</td><td>0.99×</td></tr>
+<tr><td>control</td><td>1.19×</td><td>1.00×</td><td>0.99×</td></tr>
+<tr><td>groupnorm-silu</td><td>1.32×</td><td>1.03×</td><td>0.80×</td></tr>
+<tr><td>layernorm_split-large</td><td>19.81×</td><td>1.07×</td><td>2.09×</td></tr>
+<tr><td>layernorm_split-medium</td><td>5.53×</td><td>1.24×</td><td>1.26×</td></tr>
+<tr><td>layernorm_split-small</td><td>1.47×</td><td>1.22×</td><td>1.28×</td></tr>
+<tr><td>linear-opt-in</td><td>0.92×</td><td>1.40×</td><td>1.60×</td></tr>
+<tr><td>products-0</td><td>1.87×</td><td>1.09×</td><td>1.13×</td></tr>
+<tr><td>products-1</td><td>1.20×</td><td>1.11×</td><td>1.13×</td></tr>
+<tr><td>reshape</td><td>0.29×</td><td>1.13×</td><td>1.12×</td></tr>
+<tr><td>rmsnorm_split-large</td><td>17.67×</td><td>0.98×</td><td>2.32×</td></tr>
+<tr><td>rmsnorm_split-medium</td><td>6.21×</td><td>1.17×</td><td>1.21×</td></tr>
+<tr><td>rmsnorm_split-small</td><td>1.51×</td><td>1.16×</td><td>1.20×</td></tr>
+<tr><td>softmax_split-large</td><td>18.20×</td><td>1.04×</td><td>2.23×</td></tr>
+<tr><td>softmax_split-medium</td><td>6.42×</td><td>1.23×</td><td>1.30×</td></tr>
+<tr><td>softmax_split-small</td><td>1.78×</td><td>1.22×</td><td>1.27×</td></tr>
+<tr><td>stats-mixed</td><td>4.70×</td><td>1.14×</td><td>1.15×</td></tr>
+<tr><td>xsa_expand-bf16</td><td>Grad fail</td><td>Grad fail</td><td>Grad fail</td></tr>
+<tr><td>xsa_expand-fp32</td><td>1.95×</td><td>1.04×</td><td>0.73×</td></tr>
+<tr><td>xsa_unsqueeze-bf16</td><td>Grad fail</td><td>Grad fail</td><td>Grad fail</td></tr>
+<tr><td>xsa_unsqueeze-fp32</td><td>1.35×</td><td>1.06×</td><td>0.86×</td></tr>
+</tbody></table></section>
+<h2>Replication on Great Lakes</h2><p>Additional runs used fresh processes and reversed compiler order in the second pass. The A40 rejected concurrent CUDA contexts, so these checks use sequential processes. The A40 repeat ran large softmax first. The main suite ran smaller shapes first. The observed ratios differ (1.49× versus 1.04×). The measurements cannot separate compilation history from other run-to-run effects. The two Blackwell XSA passes disagree on the direction of the change, so those estimates are inconclusive.</p>
+<section><table><thead><tr><th>GPU</th><th>Case</th><th>Main ratio</th><th>Repeat ratio</th><th>Repeat 1</th><th>Repeat 2</th></tr></thead><tbody>
+<tr><td>A40</td><td>control</td><td>0.999</td><td>0.996</td><td>0.988</td><td>1.006</td></tr>
+<tr><td>A40</td><td>reshape</td><td>1.127</td><td>1.13</td><td>1.129</td><td>1.128</td></tr>
+<tr><td>A40</td><td>softmax_split-large</td><td>1.036</td><td>1.491</td><td>1.492</td><td>1.491</td></tr>
+<tr><td>A40</td><td>xsa_expand-fp32</td><td>1.041</td><td>1.036</td><td>1.029</td><td>1.042</td></tr>
+<tr><td>A40</td><td>xsa_unsqueeze-fp32</td><td>1.058</td><td>1.059</td><td>1.052</td><td>1.066</td></tr>
+</tbody></table></section>
+<h2>Repairing the reshape regression</h2>
+<p>After fusion, a Metal store computed its output address using symbolic division and remainder. A local prototype derives contiguous strides from target dimensions for a restricted class of rank-expanding views. On the large 4-D case the M2 took 97 µs on the project base, 998 µs on b5a0aeeb and 82 µs on the prototype. This is 12.14× relative to the regression and 1.17× relative to the base. The A40 improved by 1.16× relative to b5a0aeeb. All 18 gradient and six layout checks passed on both GPUs.</p>
+<p>On the official December 10 nightly the prototype yielded 1.14–1.16× on the large M2 example and retained two kernels. This isolates an indexing benefit even where fusion stays unchanged. <a href="reshape-summary.csv">Timing data</a> · <a href="reshape-investigation/README.txt">Metal investigation</a> · <a href="reshape-investigation/expand.patch">Measured prototype</a></p>
+<h2>Where the reshape improvement comes from</h2>
+<p>We repeated the large case on 7d193ca6. The team version took 1,034 µs and the prototype took 83 µs, compared with 98 µs on the original baseline. Inference measurements use separate shapes. The cache failure discussed below involves a different condition, where gradients are enabled and shapes change. On the official December 10 nightly, a CPU test using only <code>x.view(y.shape)</code> reduced the number of compiled graphs from two to one. Two valid shapes factor their axes differently. Direct target strides avoid guards on how those axes split up. The matching test module passed 40/40 with the prototype and 39/40 on stock, which failed the new regression. Two additional tests from a newer upstream revision failed across all configurations on the older runtime.</p>
+<p><a href="reshape-investigation/acceptance/README.txt">Scope and edge cases</a> · <a href="reshape-investigation/acceptance/issue_repro.py">CPU reproduction</a></p>
+<h2>Wrong values after split followed by concatenation</h2>
+<p>We also checked the reverse direction of the team’s layout repair. Splitting a transposed matrix and concatenating the pieces should produce a fresh contiguous tensor. After a storage-relative read and addition, eager produced [1, 5, 9, 13], while compiled execution produced [1, 2, 3, 4]. We reproduced this on stable PyTorch 2.15.0, the December 10 nightly, and 7d193ca6. The local prototype checks stride and offset metadata before dropping the copy. We kept the separate output-alias check in a second patch because it overlaps existing upstream work.</p>
+<p>On stable 2.15.0 and the December 10 nightly, an offset input gave a squared loss of 14 instead of 126 and four wrong gradients on CPU and Metal. The numerical fix passed 12/12 training cases on each backend on the nightly. <a href="inverse-check/training_repro.py">Training example</a></p>
+<p>On CPU and M2, three new tests failed on the original nightly. With the combined patch all six focused tests passed on both devices. The broad metadata check slowed a transposed CPU row maximum by 2.38×. A local exception for direct reductions restored that case to within 1% of the original time and passed 45 CPU and 45 M2 controls. A further variant used PyTorch’s reduction tag and passed 69 checks per backend. It still needs broader operator coverage. A separate plain as_strided control failed in a cached Metal sequence on both stock and patched runs.</p>
+<p><a href="inverse-check/README.txt">Reproduction and scope</a> · <a href="inverse-check/prior-art.txt">Prior work</a> · <a href="inverse-check/read-fix-device-tests.patch">Read fix with CPU and GPU tests</a> · <a href="inverse-check/performance/README.txt">Performance cost</a> · <a href="inverse-check/02-preserve-output.patch">Output fix</a></p>
+<h2>A separate correctness finding in official PyTorch</h2>
+<p>For two successive legal shapes, <code>x.reshape(y.shape) + y</code> produced 44 wrong values out of 120 on the second call on CPU and Metal with gradients enabled. Five guards were false, but a combined expression containing an ungrouped <code>or</code> evaluated true. Parenthesizing each predicate rejected the invalid cache entry and restored all 120 values on both devices. The same 44-element mismatch also reproduced on the stable 2.15.0 release. This is an end-to-end reproduction of <a href="https://github.com/pytorch/pytorch/issues/207098">#207098</a>. The fix was already proposed in the public discussion. Our patch and tests are local.</p>
+<p><a href="reshape-investigation/upstream-dec10/regression.py">Standalone example</a> · <a href="reshape-investigation/upstream-dec10/diagnostic.txt">Cache diagnosis</a> · <a href="guard-fix/group-guard-predicates.patch">Patch and regression test</a> · <a href="guard-fix/verification.txt">Validation</a></p>
+<h2>Cost of changing shapes</h2>
+<img src="figures/guard-order.png" style="max-width:100%" alt="In a reused M2 graph the original guard stays fixed when the larger table switches position."><p>On the statistics workload, the input rows started with equal widths of 512, changed to 512 and 520, then matched again. The team compiled a second graph when widths first differed. The baseline reused one graph. The first mismatch in the primary runs took 541–628 ms on the A40, 295–299 ms on Blackwell and 144–167 ms on Metal with the team version. The return to equal widths reused the compiled graph. Warm timings below measure matching widths, so a short mixed workload can be slower overall.</p>
+<p>The two product cases exchange the order of a 1024 × 257 table and a 23 × 48 table. Both compiled two graphs on the team revision and one on the baseline. All four combinations of width equality passed. The opt-in linear case compares the original batching pass with the team’s guarded batching enabled.</p>
+<h2>NVIDIA RTX PRO 6000 Blackwell · Great Lakes · dynamic</h2>
+<section><table><thead><tr><th>Workload</th><th>Base µs</th><th>Team µs</th><th>Base / team</th><th>Pass 1 / 2 ratios</th><th>Kernels</th><th>First call (s)</th></tr></thead><tbody>
+<tr><td>amax-192</td><td>16.1</td><td>16.5</td><td><b class="">0.98×</b></td><td>0.971 / 0.986</td><td>—</td><td>0.0298 → 0.2713</td></tr>
+<tr><td>amax-256</td><td>16.2</td><td>13.5</td><td><b class="good">1.20×</b></td><td>1.184 / 1.216</td><td>—</td><td>0.2931 → 0.2031</td></tr>
+<tr><td>broadcast-scan</td><td>20.0</td><td>20.2</td><td><b class="">0.99×</b></td><td>0.976 / 1.0</td><td>—</td><td>0.7717 → 0.4924</td></tr>
+<tr><td>control</td><td>13.4</td><td>13.5</td><td><b class="">0.99×</b></td><td>0.994 / 0.996</td><td>—</td><td>0.3272 → 0.3312</td></tr>
+<tr><td>groupnorm-silu</td><td>128.9</td><td>160.9</td><td><b class="bad">0.80×</b></td><td>0.979 / 0.571</td><td>—</td><td>4.108 → 3.2822</td></tr>
+<tr><td>layernorm_split-large</td><td>40.4</td><td>19.3</td><td><b class="good">2.09×</b></td><td>2.448 / 1.724</td><td>—</td><td>0.0599 → 0.0588</td></tr>
+<tr><td>layernorm_split-medium</td><td>19.0</td><td>15.0</td><td><b class="good">1.26×</b></td><td>1.251 / 1.286</td><td>—</td><td>0.0609 → 0.0608</td></tr>
+<tr><td>layernorm_split-small</td><td>18.8</td><td>14.7</td><td><b class="good">1.28×</b></td><td>1.278 / 1.279</td><td>—</td><td>0.5434 → 0.3601</td></tr>
+<tr><td>linear-opt-in</td><td>50.7</td><td>31.6</td><td><b class="good">1.60×</b></td><td>1.604 / 1.602</td><td>—</td><td>0.326 → 0.7309</td></tr>
+<tr><td>products-0</td><td>26.8</td><td>23.8</td><td><b class="good">1.13×</b></td><td>1.104 / 1.165</td><td>—</td><td>0.4463 → 0.3928</td></tr>
+<tr><td>products-1</td><td>27.1</td><td>23.9</td><td><b class="good">1.13×</b></td><td>1.126 / 1.134</td><td>—</td><td>0.1245 → 0.125</td></tr>
+<tr><td>reshape</td><td>22.0</td><td>19.7</td><td><b class="good">1.12×</b></td><td>1.118 / 1.12</td><td>—</td><td>0.5781 → 0.5435</td></tr>
+<tr><td>rmsnorm_split-large</td><td>45.9</td><td>19.8</td><td><b class="good">2.32×</b></td><td>2.318 / 2.314</td><td>—</td><td>0.0653 → 0.0639</td></tr>
+<tr><td>rmsnorm_split-medium</td><td>19.7</td><td>16.2</td><td><b class="good">1.21×</b></td><td>1.219 / 1.196</td><td>—</td><td>0.0962 → 0.0824</td></tr>
+<tr><td>rmsnorm_split-small</td><td>19.2</td><td>16.0</td><td><b class="good">1.20×</b></td><td>1.202 / 1.206</td><td>—</td><td>0.5187 → 0.3795</td></tr>
+<tr><td>softmax_split-large</td><td>52.2</td><td>23.4</td><td><b class="good">2.23×</b></td><td>2.229 / 2.232</td><td>—</td><td>0.0616 → 0.0605</td></tr>
+<tr><td>softmax_split-medium</td><td>19.1</td><td>14.6</td><td><b class="good">1.30×</b></td><td>1.29 / 1.307</td><td>—</td><td>0.0962 → 0.0941</td></tr>
+<tr><td>softmax_split-small</td><td>18.7</td><td>14.7</td><td><b class="good">1.27×</b></td><td>1.257 / 1.283</td><td>—</td><td>15.8544 → 14.5369</td></tr>
+<tr><td>stats-mixed</td><td>17.5</td><td>15.3</td><td><b class="good">1.15×</b></td><td>1.14 / 1.154</td><td>—</td><td>0.3074 → 0.2446</td></tr>
+<tr><td>xsa_expand-bf16</td><td>102.6</td><td>136.9</td><td>Grad fail</td><td>—</td><td>—</td><td>2.0542 → 2.0632</td></tr>
+<tr><td>xsa_expand-fp32</td><td>100.8</td><td>137.4</td><td><b class="bad">0.73×</b></td><td>1.059 / 0.57</td><td>—</td><td>2.1815 → 2.0786</td></tr>
+<tr><td>xsa_unsqueeze-bf16</td><td>154.8</td><td>145.3</td><td>Grad fail</td><td>—</td><td>—</td><td>2.2602 → 2.2642</td></tr>
+<tr><td>xsa_unsqueeze-fp32</td><td>156.9</td><td>182.3</td><td><b class="bad">0.86×</b></td><td>1.06 / 0.645</td><td>—</td><td>2.5655 → 2.922</td></tr>
+</tbody></table></section>
+<h2>NVIDIA RTX PRO 6000 Blackwell · Great Lakes · static</h2>
+<section><table><thead><tr><th>Workload</th><th>Base µs</th><th>Team µs</th><th>Base / team</th><th>Pass 1 / 2 ratios</th><th>Kernels</th><th>First call (s)</th></tr></thead><tbody>
+<tr><td>amax-192</td><td>16.7</td><td>16.7</td><td><b class="">1.00×</b></td><td>0.985 / 1.007</td><td>—</td><td>0.2422 → 0.178</td></tr>
+<tr><td>amax-256</td><td>13.8</td><td>14.0</td><td><b class="">0.99×</b></td><td>0.988 / 0.996</td><td>—</td><td>0.1297 → 0.1302</td></tr>
+<tr><td>broadcast-scan</td><td>18.7</td><td>18.8</td><td><b class="">1.00×</b></td><td>1.003 / 0.993</td><td>—</td><td>0.5205 → 0.5197</td></tr>
+<tr><td>control</td><td>13.4</td><td>13.7</td><td><b class="">0.98×</b></td><td>0.983 / 0.989</td><td>—</td><td>0.2457 → 0.2483</td></tr>
+<tr><td>groupnorm-silu</td><td>116.0</td><td>151.9</td><td><b class="bad">0.76×</b></td><td>0.983 / 0.531</td><td>—</td><td>1.8515 → 1.8152</td></tr>
+<tr><td>layernorm_split-large</td><td>14.4</td><td>14.6</td><td><b class="">0.99×</b></td><td>0.992 / 0.986</td><td>—</td><td>0.2249 → 0.2204</td></tr>
+<tr><td>layernorm_split-medium</td><td>13.7</td><td>13.8</td><td><b class="">0.99×</b></td><td>0.995 / 0.982</td><td>—</td><td>0.1842 → 0.1874</td></tr>
+<tr><td>layernorm_split-small</td><td>13.7</td><td>13.7</td><td><b class="">1.00×</b></td><td>0.989 / 0.99</td><td>—</td><td>0.4428 → 0.4463</td></tr>
+<tr><td>linear-opt-in</td><td>24.7</td><td>24.4</td><td><b class="">1.01×</b></td><td>1.012 / 1.007</td><td>—</td><td>0.5511 → 0.4281</td></tr>
+<tr><td>products-0</td><td>17.0</td><td>17.1</td><td><b class="">0.99×</b></td><td>0.979 / 1.009</td><td>—</td><td>0.3166 → 0.3116</td></tr>
+<tr><td>products-1</td><td>17.1</td><td>17.0</td><td><b class="">1.01×</b></td><td>0.996 / 1.013</td><td>—</td><td>0.3009 → 0.309</td></tr>
+<tr><td>reshape</td><td>14.1</td><td>14.1</td><td><b class="">1.00×</b></td><td>0.991 / 1.008</td><td>—</td><td>0.3487 → 0.1512</td></tr>
+<tr><td>rmsnorm_split-large</td><td>14.7</td><td>14.7</td><td><b class="">1.00×</b></td><td>1.0 / 0.993</td><td>—</td><td>0.2256 → 0.1868</td></tr>
+<tr><td>rmsnorm_split-medium</td><td>13.8</td><td>14.0</td><td><b class="">0.98×</b></td><td>0.987 / 0.99</td><td>—</td><td>0.1802 → 0.1853</td></tr>
+<tr><td>rmsnorm_split-small</td><td>13.7</td><td>13.9</td><td><b class="">0.98×</b></td><td>0.975 / 0.992</td><td>—</td><td>0.4371 → 0.4174</td></tr>
+<tr><td>softmax_split-large</td><td>14.9</td><td>14.9</td><td><b class="">1.00×</b></td><td>1.003 / 1.001</td><td>—</td><td>0.277 → 0.2402</td></tr>
+<tr><td>softmax_split-medium</td><td>13.5</td><td>13.7</td><td><b class="">0.99×</b></td><td>0.989 / 0.995</td><td>—</td><td>0.2663 → 0.265</td></tr>
+<tr><td>softmax_split-small</td><td>13.7</td><td>13.7</td><td><b class="">1.00×</b></td><td>1.0 / 1.011</td><td>—</td><td>0.5642 → 0.6481</td></tr>
+<tr><td>stats-mixed</td><td>14.2</td><td>14.3</td><td><b class="">0.99×</b></td><td>0.978 / 1.01</td><td>—</td><td>0.155 → 0.1543</td></tr>
+<tr><td>xsa_expand-bf16</td><td>84.1</td><td>128.8</td><td>Grad fail</td><td>—</td><td>—</td><td>1.7569 → 1.8881</td></tr>
+<tr><td>xsa_expand-fp32</td><td>87.6</td><td>123.5</td><td><b class="bad">0.71×</b></td><td>0.984 / 0.569</td><td>—</td><td>1.8163 → 1.5932</td></tr>
+<tr><td>xsa_unsqueeze-bf16</td><td>96.3</td><td>141.2</td><td>Grad fail</td><td>—</td><td>—</td><td>1.6884 → 1.9958</td></tr>
+<tr><td>xsa_unsqueeze-fp32</td><td>138.4</td><td>136.0</td><td><b class="">1.02×</b></td><td>1.694 / 0.597</td><td>—</td><td>2.0736 → 2.4419</td></tr>
+</tbody></table></section>
+<h2>NVIDIA A40 · Great Lakes · dynamic</h2>
+<section><table><thead><tr><th>Workload</th><th>Base µs</th><th>Team µs</th><th>Base / team</th><th>Pass 1 / 2 ratios</th><th>Kernels</th><th>First call (s)</th></tr></thead><tbody>
+<tr><td>amax-192</td><td>55.5</td><td>56.5</td><td><b class="">0.98×</b></td><td>0.975 / 0.994</td><td>—</td><td>0.0636 → 0.3967</td></tr>
+<tr><td>amax-256</td><td>55.8</td><td>48.0</td><td><b class="good">1.16×</b></td><td>1.156 / 1.16</td><td>—</td><td>0.448 → 0.4222</td></tr>
+<tr><td>broadcast-scan</td><td>63.7</td><td>63.8</td><td><b class="">1.00×</b></td><td>0.997 / 0.999</td><td>—</td><td>0.9155 → 0.8167</td></tr>
+<tr><td>control</td><td>48.8</td><td>48.9</td><td><b class="">1.00×</b></td><td>1.0 / 0.996</td><td>—</td><td>0.807 → 0.7331</td></tr>
+<tr><td>groupnorm-silu</td><td>348.0</td><td>338.9</td><td><b class="">1.03×</b></td><td>1.02 / 1.022</td><td>—</td><td>6.8193 → 6.7078</td></tr>
+<tr><td>layernorm_split-large</td><td>189.1</td><td>176.9</td><td><b class="good">1.07×</b></td><td>1.08 / 1.059</td><td>—</td><td>0.138 → 0.1327</td></tr>
+<tr><td>layernorm_split-medium</td><td>65.8</td><td>53.1</td><td><b class="good">1.24×</b></td><td>1.241 / 1.242</td><td>—</td><td>0.1382 → 0.133</td></tr>
+<tr><td>layernorm_split-small</td><td>64.6</td><td>52.8</td><td><b class="good">1.22×</b></td><td>1.224 / 1.228</td><td>—</td><td>1.0711 → 0.7916</td></tr>
+<tr><td>linear-opt-in</td><td>152.0</td><td>108.8</td><td><b class="good">1.40×</b></td><td>1.396 / 1.406</td><td>—</td><td>0.5421 → 1.6794</td></tr>
+<tr><td>products-0</td><td>82.6</td><td>75.7</td><td><b class="good">1.09×</b></td><td>1.073 / 1.093</td><td>—</td><td>0.7945 → 0.8075</td></tr>
+<tr><td>products-1</td><td>82.5</td><td>74.6</td><td><b class="good">1.11×</b></td><td>1.09 / 1.123</td><td>—</td><td>0.2745 → 0.3175</td></tr>
+<tr><td>reshape</td><td>73.2</td><td>65.0</td><td><b class="good">1.13×</b></td><td>1.117 / 1.133</td><td>—</td><td>1.0712 → 1.1818</td></tr>
+<tr><td>rmsnorm_split-large</td><td>186.6</td><td>190.1</td><td><b class="">0.98×</b></td><td>0.981 / 0.983</td><td>—</td><td>0.1479 → 0.1454</td></tr>
+<tr><td>rmsnorm_split-medium</td><td>66.5</td><td>57.0</td><td><b class="good">1.17×</b></td><td>1.165 / 1.17</td><td>—</td><td>0.1815 → 0.185</td></tr>
+<tr><td>rmsnorm_split-small</td><td>65.6</td><td>56.7</td><td><b class="good">1.16×</b></td><td>1.152 / 1.151</td><td>—</td><td>0.9709 → 0.8618</td></tr>
+<tr><td>softmax_split-large</td><td>237.2</td><td>229.1</td><td><b class="">1.04×</b></td><td>1.037 / 1.035</td><td>—</td><td>0.1391 → 0.1358</td></tr>
+<tr><td>softmax_split-medium</td><td>64.9</td><td>52.8</td><td><b class="good">1.23×</b></td><td>1.231 / 1.226</td><td>—</td><td>0.2021 → 0.194</td></tr>
+<tr><td>softmax_split-small</td><td>64.2</td><td>52.6</td><td><b class="good">1.22×</b></td><td>1.219 / 1.219</td><td>—</td><td>22.5054 → 17.9866</td></tr>
+<tr><td>stats-mixed</td><td>61.2</td><td>53.9</td><td><b class="good">1.14×</b></td><td>1.131 / 1.145</td><td>—</td><td>0.6247 → 0.5191</td></tr>
+<tr><td>xsa_expand-bf16</td><td>357.0</td><td>337.3</td><td>Grad fail</td><td>—</td><td>—</td><td>4.4306 → 4.4055</td></tr>
+<tr><td>xsa_expand-fp32</td><td>363.8</td><td>349.6</td><td><b class="">1.04×</b></td><td>1.028 / 1.05</td><td>—</td><td>4.7132 → 4.3159</td></tr>
+<tr><td>xsa_unsqueeze-bf16</td><td>397.5</td><td>378.1</td><td>Grad fail</td><td>—</td><td>—</td><td>4.6823 → 4.5643</td></tr>
+<tr><td>xsa_unsqueeze-fp32</td><td>412.9</td><td>390.4</td><td><b class="good">1.06×</b></td><td>1.038 / 1.068</td><td>—</td><td>4.7115 → 4.7242</td></tr>
+</tbody></table></section>
+<h2>NVIDIA A40 · Great Lakes · static</h2>
+<section><table><thead><tr><th>Workload</th><th>Base µs</th><th>Team µs</th><th>Base / team</th><th>Pass 1 / 2 ratios</th><th>Kernels</th><th>First call (s)</th></tr></thead><tbody>
+<tr><td>amax-192</td><td>55.8</td><td>56.7</td><td><b class="">0.98×</b></td><td>0.892 / 0.994</td><td>—</td><td>0.3179 → 0.2985</td></tr>
+<tr><td>amax-256</td><td>47.4</td><td>47.5</td><td><b class="">1.00×</b></td><td>0.998 / 0.997</td><td>—</td><td>0.2719 → 0.2696</td></tr>
+<tr><td>broadcast-scan</td><td>60.3</td><td>60.2</td><td><b class="">1.00×</b></td><td>0.998 / 1.005</td><td>—</td><td>0.9184 → 0.9382</td></tr>
+<tr><td>control</td><td>47.4</td><td>48.1</td><td><b class="">0.98×</b></td><td>0.987 / 0.987</td><td>—</td><td>0.5729 → 0.595</td></tr>
+<tr><td>groupnorm-silu</td><td>316.3</td><td>320.9</td><td><b class="">0.99×</b></td><td>1.004 / 0.967</td><td>—</td><td>2.8995 → 2.959</td></tr>
+<tr><td>layernorm_split-large</td><td>129.5</td><td>129.7</td><td><b class="">1.00×</b></td><td>0.999 / 0.999</td><td>—</td><td>0.4434 → 0.4404</td></tr>
+<tr><td>layernorm_split-medium</td><td>47.6</td><td>47.8</td><td><b class="">1.00×</b></td><td>0.997 / 0.999</td><td>—</td><td>0.3837 → 0.7329</td></tr>
+<tr><td>layernorm_split-small</td><td>47.5</td><td>47.2</td><td><b class="">1.01×</b></td><td>1.011 / 1.0</td><td>—</td><td>0.8959 → 0.8579</td></tr>
+<tr><td>linear-opt-in</td><td>88.9</td><td>90.6</td><td><b class="">0.98×</b></td><td>0.99 / 0.973</td><td>—</td><td>0.7163 → 0.7236</td></tr>
+<tr><td>products-0</td><td>57.2</td><td>56.9</td><td><b class="">1.01×</b></td><td>1.01 / 1.001</td><td>—</td><td>0.561 → 0.5633</td></tr>
+<tr><td>products-1</td><td>57.0</td><td>57.0</td><td><b class="">1.00×</b></td><td>0.999 / 0.992</td><td>—</td><td>0.537 → 0.5452</td></tr>
+<tr><td>reshape</td><td>50.2</td><td>49.4</td><td><b class="">1.02×</b></td><td>1.027 / 0.993</td><td>—</td><td>0.4579 → 0.3105</td></tr>
+<tr><td>rmsnorm_split-large</td><td>129.9</td><td>130.2</td><td><b class="">1.00×</b></td><td>0.998 / 0.998</td><td>—</td><td>0.3832 → 0.3794</td></tr>
+<tr><td>rmsnorm_split-medium</td><td>48.1</td><td>48.3</td><td><b class="">0.99×</b></td><td>1.0 / 0.994</td><td>—</td><td>0.4906 → 0.398</td></tr>
+<tr><td>rmsnorm_split-small</td><td>47.7</td><td>48.2</td><td><b class="">0.99×</b></td><td>0.995 / 0.985</td><td>—</td><td>0.7728 → 0.7928</td></tr>
+<tr><td>softmax_split-large</td><td>128.6</td><td>128.8</td><td><b class="">1.00×</b></td><td>0.999 / 0.999</td><td>—</td><td>0.6549 → 0.6179</td></tr>
+<tr><td>softmax_split-medium</td><td>47.2</td><td>47.4</td><td><b class="">1.00×</b></td><td>0.986 / 1.001</td><td>—</td><td>1.0793 → 0.621</td></tr>
+<tr><td>softmax_split-small</td><td>47.0</td><td>46.9</td><td><b class="">1.00×</b></td><td>1.011 / 0.993</td><td>—</td><td>1.2384 → 1.2595</td></tr>
+<tr><td>stats-mixed</td><td>51.0</td><td>51.2</td><td><b class="">0.99×</b></td><td>1.0 / 0.99</td><td>—</td><td>0.3274 → 0.3205</td></tr>
+<tr><td>xsa_expand-bf16</td><td>307.1</td><td>309.3</td><td>Grad fail</td><td>—</td><td>—</td><td>3.4206 → 3.1713</td></tr>
+<tr><td>xsa_expand-fp32</td><td>317.9</td><td>321.8</td><td><b class="">0.99×</b></td><td>0.99 / 0.985</td><td>—</td><td>3.2059 → 3.5219</td></tr>
+<tr><td>xsa_unsqueeze-bf16</td><td>350.8</td><td>357.0</td><td>Grad fail</td><td>—</td><td>—</td><td>3.2703 → 3.4368</td></tr>
+<tr><td>xsa_unsqueeze-fp32</td><td>365.0</td><td>365.7</td><td><b class="">1.00×</b></td><td>0.999 / 0.99</td><td>—</td><td>3.4259 → 3.9514</td></tr>
+</tbody></table></section>
+<h2>Apple M2 · Metal · dynamic</h2>
+<section><table><thead><tr><th>Workload</th><th>Base µs</th><th>Team µs</th><th>Base / team</th><th>Pass 1 / 2 ratios</th><th>Kernels</th><th>First call (s)</th></tr></thead><tbody>
+<tr><td>amax-192</td><td>207.9</td><td>171.3</td><td><b class="good">1.21×</b></td><td>0.979 / 1.067</td><td>[2] → [2]</td><td>0.0385 → 0.1682</td></tr>
+<tr><td>amax-256</td><td>264.7</td><td>130.4</td><td><b class="good">2.03×</b></td><td>2.039 / 1.803</td><td>[2] → [1]</td><td>0.1987 → 0.1588</td></tr>
+<tr><td>broadcast-scan</td><td>749.6</td><td>211.7</td><td><b class="good">3.54×</b></td><td>3.082 / 5.139</td><td>[2] → [1]</td><td>0.5255 → 0.1619</td></tr>
+<tr><td>control</td><td>212.8</td><td>178.4</td><td><b class="good">1.19×</b></td><td>1.312 / 1.094</td><td>[1] → [1]</td><td>0.2235 → 0.1971</td></tr>
+<tr><td>groupnorm-silu</td><td>884.0</td><td>667.2</td><td><b class="good">1.32×</b></td><td>1.282 / 1.363</td><td>[2, 5] → [1, 4]</td><td>2.1323 → 2.4249</td></tr>
+<tr><td>layernorm_split-large</td><td>35291.8</td><td>1781.6</td><td><b class="good">19.81×</b></td><td>19.63 / 23.338</td><td>[2] → [1]</td><td>0.1952 → 0.0874</td></tr>
+<tr><td>layernorm_split-medium</td><td>1382.7</td><td>250.3</td><td><b class="good">5.53×</b></td><td>6.184 / 6.134</td><td>[2] → [1]</td><td>0.0874 → 0.085</td></tr>
+<tr><td>layernorm_split-small</td><td>107.4</td><td>73.0</td><td><b class="good">1.47×</b></td><td>1.467 / 1.546</td><td>[2] → [1]</td><td>0.3769 → 0.3315</td></tr>
+<tr><td>linear-opt-in</td><td>250.9</td><td>273.9</td><td><b class="bad">0.92×</b></td><td>0.857 / 1.015</td><td>[0] → [2]</td><td>0.5285 → 0.5958</td></tr>
+<tr><td>products-0</td><td>260.0</td><td>139.3</td><td><b class="good">1.87×</b></td><td>1.203 / 2.668</td><td>[2] → [3]</td><td>0.4536 → 0.3715</td></tr>
+<tr><td>products-1</td><td>224.3</td><td>186.9</td><td><b class="good">1.20×</b></td><td>0.996 / 1.255</td><td>[2] → [3]</td><td>0.1925 → 0.112</td></tr>
+<tr><td>reshape</td><td>299.9</td><td>1038.5</td><td><b class="bad">0.29×</b></td><td>0.127 / 0.29</td><td>[2] → [1]</td><td>0.4882 → 0.5611</td></tr>
+<tr><td>rmsnorm_split-large</td><td>40938.9</td><td>2317.0</td><td><b class="good">17.67×</b></td><td>14.538 / 20.084</td><td>[2] → [1]</td><td>0.2424 → 0.0993</td></tr>
+<tr><td>rmsnorm_split-medium</td><td>1205.1</td><td>194.0</td><td><b class="good">6.21×</b></td><td>6.719 / 6.082</td><td>[2] → [1]</td><td>0.1071 → 0.1092</td></tr>
+<tr><td>rmsnorm_split-small</td><td>88.8</td><td>58.8</td><td><b class="good">1.51×</b></td><td>1.531 / 1.515</td><td>[2] → [1]</td><td>0.3853 → 0.4001</td></tr>
+<tr><td>softmax_split-large</td><td>33656.3</td><td>1849.2</td><td><b class="good">18.20×</b></td><td>20.752 / 18.036</td><td>[2] → [1]</td><td>0.1338 → 0.1007</td></tr>
+<tr><td>softmax_split-medium</td><td>1208.5</td><td>188.2</td><td><b class="good">6.42×</b></td><td>7.889 / 6.175</td><td>[2] → [1]</td><td>0.1382 → 0.1292</td></tr>
+<tr><td>softmax_split-small</td><td>95.0</td><td>53.5</td><td><b class="good">1.78×</b></td><td>1.734 / 1.809</td><td>[2] → [1]</td><td>1.9406 → 1.6953</td></tr>
+<tr><td>stats-mixed</td><td>1632.0</td><td>347.4</td><td><b class="good">4.70×</b></td><td>4.603 / 4.331</td><td>[2] → [1]</td><td>0.2216 → 0.1808</td></tr>
+<tr><td>xsa_expand-bf16</td><td>79991.8</td><td>36269.9</td><td>Grad fail</td><td>—</td><td>[2, 2] → [1, 2]</td><td>2.1048 → 1.5089</td></tr>
+<tr><td>xsa_expand-fp32</td><td>71656.5</td><td>36793.6</td><td><b class="good">1.95×</b></td><td>2.225 / 1.82</td><td>[2, 2] → [1, 2]</td><td>2.0563 → 1.5275</td></tr>
+<tr><td>xsa_unsqueeze-bf16</td><td>57705.9</td><td>53208.4</td><td>Grad fail</td><td>—</td><td>[3, 4] → [2, 4]</td><td>1.5084 → 1.7189</td></tr>
+<tr><td>xsa_unsqueeze-fp32</td><td>58161.9</td><td>43046.4</td><td><b class="good">1.35×</b></td><td>1.36 / 1.051</td><td>[3, 4] → [2, 4]</td><td>1.9118 → 1.7725</td></tr>
+</tbody></table></section>
+<h2>Apple M2 · Metal · static</h2>
+<section><table><thead><tr><th>Workload</th><th>Base µs</th><th>Team µs</th><th>Base / team</th><th>Pass 1 / 2 ratios</th><th>Kernels</th><th>First call (s)</th></tr></thead><tbody>
+<tr><td>amax-192</td><td>94.4</td><td>93.5</td><td><b class="">1.01×</b></td><td>0.975 / 1.03</td><td>[2] → [2]</td><td>0.1517 → 0.0932</td></tr>
+<tr><td>amax-256</td><td>72.8</td><td>90.1</td><td><b class="bad">0.81×</b></td><td>1.023 / 0.521</td><td>[1] → [1]</td><td>0.164 → 0.2078</td></tr>
+<tr><td>broadcast-scan</td><td>1073.9</td><td>152.1</td><td><b class="good">7.06×</b></td><td>4.514 / 13.119</td><td>[2] → [1]</td><td>0.4613 → 0.1487</td></tr>
+<tr><td>control</td><td>229.4</td><td>248.6</td><td><b class="bad">0.92×</b></td><td>0.811 / 1.014</td><td>[1] → [1]</td><td>0.1253 → 0.1054</td></tr>
+<tr><td>groupnorm-silu</td><td>262.8</td><td>214.0</td><td><b class="good">1.23×</b></td><td>0.691 / 1.028</td><td>[1, 4] → [1, 4]</td><td>0.8419 → 0.6667</td></tr>
+<tr><td>layernorm_split-large</td><td>1160.6</td><td>986.5</td><td><b class="good">1.18×</b></td><td>1.224 / 1.145</td><td>[1] → [1]</td><td>0.4513 → 0.1025</td></tr>
+<tr><td>layernorm_split-medium</td><td>136.4</td><td>176.4</td><td><b class="bad">0.77×</b></td><td>0.965 / 0.778</td><td>[1] → [1]</td><td>0.1606 → 0.0975</td></tr>
+<tr><td>layernorm_split-small</td><td>50.4</td><td>50.1</td><td><b class="">1.01×</b></td><td>1.013 / 0.923</td><td>[1] → [1]</td><td>0.1718 → 0.1067</td></tr>
+<tr><td>linear-opt-in</td><td>147.9</td><td>107.4</td><td><b class="good">1.38×</b></td><td>1.001 / 3.587</td><td>[2] → [2]</td><td>0.385 → 0.2003</td></tr>
+<tr><td>products-0</td><td>92.3</td><td>84.5</td><td><b class="good">1.09×</b></td><td>0.998 / 1.173</td><td>[2] → [2]</td><td>0.1611 → 0.1148</td></tr>
+<tr><td>products-1</td><td>88.4</td><td>83.5</td><td><b class="good">1.06×</b></td><td>0.995 / 1.219</td><td>[2] → [2]</td><td>0.1882 → 0.1012</td></tr>
+<tr><td>reshape</td><td>140.6</td><td>162.8</td><td><b class="bad">0.86×</b></td><td>0.684 / 1.015</td><td>[1] → [1]</td><td>0.156 → 0.0984</td></tr>
+<tr><td>rmsnorm_split-large</td><td>834.7</td><td>770.2</td><td><b class="good">1.08×</b></td><td>1.044 / 1.095</td><td>[1] → [1]</td><td>0.4081 → 0.1062</td></tr>
+<tr><td>rmsnorm_split-medium</td><td>69.6</td><td>124.3</td><td><b class="bad">0.56×</b></td><td>0.6 / 0.542</td><td>[1] → [1]</td><td>0.1669 → 0.104</td></tr>
+<tr><td>rmsnorm_split-small</td><td>44.3</td><td>44.2</td><td><b class="">1.00×</b></td><td>1.005 / 0.981</td><td>[1] → [1]</td><td>0.1757 → 0.1125</td></tr>
+<tr><td>softmax_split-large</td><td>2272.5</td><td>1217.3</td><td><b class="good">1.87×</b></td><td>1.771 / 1.963</td><td>[1] → [1]</td><td>0.2198 → 0.1432</td></tr>
+<tr><td>softmax_split-medium</td><td>147.4</td><td>251.9</td><td><b class="bad">0.58×</b></td><td>0.665 / 0.427</td><td>[1] → [1]</td><td>0.1996 → 0.1419</td></tr>
+<tr><td>softmax_split-small</td><td>48.1</td><td>46.4</td><td><b class="">1.04×</b></td><td>1.038 / 1.037</td><td>[1] → [1]</td><td>0.208 → 0.1461</td></tr>
+<tr><td>stats-mixed</td><td>355.3</td><td>337.0</td><td><b class="good">1.05×</b></td><td>0.999 / 0.92</td><td>[1] → [1]</td><td>0.2409 → 0.1075</td></tr>
+<tr><td>xsa_expand-bf16</td><td>3896.0</td><td>4044.1</td><td>Grad fail</td><td>—</td><td>[1, 2] → [1, 2]</td><td>0.9761 → 0.5862</td></tr>
+<tr><td>xsa_expand-fp32</td><td>4204.3</td><td>4409.3</td><td><b class="">0.95×</b></td><td>1.175 / 0.985</td><td>[1, 2] → [1, 2]</td><td>0.5692 → 0.6091</td></tr>
+<tr><td>xsa_unsqueeze-bf16</td><td>3355.1</td><td>2577.6</td><td>Grad fail</td><td>—</td><td>[2, 4] → [2, 4]</td><td>0.5195 → 0.5084</td></tr>
+<tr><td>xsa_unsqueeze-fp32</td><td>2592.5</td><td>2416.0</td><td><b class="good">1.07×</b></td><td>1.178 / 0.942</td><td>[2, 4] → [2, 4]</td><td>0.5244 → 0.5544</td></tr>
+</tbody></table></section>
+<h2>Numerical checks</h2><p>Counts below are gradient elements outside tolerance against eager PyTorch. Each XSA case checks 4,718,592 input-gradient elements. Matching counts alone cannot establish elementwise equivalence between revisions. Both absolute and relative tolerances were 0.02 for BF16 and 0.0002 for FP32.</p>
+<section><table><thead><tr><th>BF16 XSA</th><th>Device</th><th>Shapes</th><th>Base failures</th><th>Team failures</th></tr></thead><tbody>
+<tr><td>xsa_expand-bf16</td><td>a40</td><td>static</td><td>4005</td><td>4005</td></tr>
+<tr><td>xsa_expand-bf16</td><td>a40</td><td>dynamic</td><td>3612</td><td>3612</td></tr>
+<tr><td>xsa_unsqueeze-bf16</td><td>a40</td><td>static</td><td>4007</td><td>4007</td></tr>
+<tr><td>xsa_unsqueeze-bf16</td><td>a40</td><td>dynamic</td><td>4007</td><td>4007</td></tr>
+<tr><td>xsa_expand-bf16</td><td>mps</td><td>static</td><td>4152</td><td>4152</td></tr>
+<tr><td>xsa_expand-bf16</td><td>mps</td><td>dynamic</td><td>3490</td><td>3490</td></tr>
+<tr><td>xsa_unsqueeze-bf16</td><td>mps</td><td>static</td><td>4153</td><td>4153</td></tr>
+<tr><td>xsa_unsqueeze-bf16</td><td>mps</td><td>dynamic</td><td>4153</td><td>4153</td></tr>
+<tr><td>xsa_expand-bf16</td><td>blackwell</td><td>static</td><td>3669</td><td>3669</td></tr>
+<tr><td>xsa_expand-bf16</td><td>blackwell</td><td>dynamic</td><td>3059</td><td>3059</td></tr>
+<tr><td>xsa_unsqueeze-bf16</td><td>blackwell</td><td>static</td><td>3666</td><td>3666</td></tr>
+<tr><td>xsa_unsqueeze-bf16</td><td>blackwell</td><td>dynamic</td><td>3666</td><td>3666</td></tr>
+</tbody></table></section>
+<h2>Direct BF16 comparison</h2><p>For each dynamic XSA variant we used three seeds, identical inputs and gradient weights across revisions, and SHA-256 hashes of each contiguous output and input gradient. The FP32 reference uses the same BF16-rounded inputs cast to FP32. <a href='bf16/summary.csv'>Error counts by seed</a></p>
+<section><table><thead><tr><th>Device</th><th>Comparisons</th><th>Identical outputs</th><th>Identical gradients</th></tr></thead><tbody>
+<tr><td>A40</td><td>6</td><td>6</td><td>6</td></tr>
+<tr><td>M2</td><td>6</td><td>6</td><td>6</td></tr>
+</tbody></table></section>
+<h2>How to read the measurements</h2>
+<p>Each device ran 23 cases in dynamic and static modes with two compiler revisions and two process orders, for 184 records per GPU. We used the same native runtime within each device and switched the complete set of 11 changed Python compiler files via an import hook. CUDA used a team source build with CUDA 12.8 and pinned Triton 3.9.0+gitb7ddcf86. Metal used the November 15 nightly native build 7cf0bf7e. Absolute times depend on hardware and runtime.</p>
+<p>Each main row pools 22 timed blocks across two fresh processes per revision, reversing revision order on the second pass. Each block includes 12 calls with synchronization around the block after six warmups. Times include host dispatch. XSA and GroupNorm include forward and backward. Other cases measure forward execution. First-call seconds include compilation and execution. Code and library caches can warm across cases. CUDA wrappers load some kernels externally. The source-text counts for CUDA are unreliable and omitted here. Kernel counts describe generated Metal definitions for the first shape, with forward and backward listed separately. External library calls are outside this count.</p>
+<p>Ratios above 1 favor the team. Shading highlights changes over 5% in either direction as a reading aid. Run-to-run variation, especially on Metal, limits precision. These are selected workloads and synthetic controls. They do not establish model-wide throughput. Full sample blocks, numerical errors and graph transitions are in the JSONL files. The CSV includes quartiles and graph counts.</p></html>

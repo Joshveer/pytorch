@@ -1,0 +1,6 @@
+test_dynamic_contiguous_view_reuses_graph (test_recompiles.RecompileTests.test_dynamic_contiguous_view_reuses_graph) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.092s
+
+OK

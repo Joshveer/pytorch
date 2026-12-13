@@ -1,0 +1,10 @@
+{
+  "torch/_C.cpython-313-darwin.so": "a2069ddd8ca90099270a5aed4ecab65b94065a83ebe98f83dbedc4b090f5219a",
+  "torch/_inductor/codegen/mps.py": "7fab83165eb966f86783ff4b39d60af591363383e1468a3d5d38cbc992f355fc",
+  "torch/_inductor/codegen/simd.py": "9b708eeda3f655666959a72323f7bfe1c1edabaae8d3582041901a48e52d8371",
+  "torch/_inductor/scheduler.py": "6da281af1f455b6e9ce8698cfbdd4d27144eecc1608e1d027a2b6d9fcf808cc2",
+  "torch/_inductor/sizevars.py": "50b65fd9625fc385fa06be25f7704d47c450b553c7600dc968bec2eeb23390c7",
+  "torch/_refs/__init__.py": "32cf184f1c73da7a07ecc3aa6493635d6f8f573c1eaf5c77b9c5ccebe09cb47e",
+  "torch/lib/libtorch_cpu.dylib": "8a5d1608c875d3282dc0e6a8bf079e0174985277f0cc21da51c86c2ab4e17a91",
+  "torch/version.py": "17bff93396bd65b247029c89e78c9ad35d4c845a98decc1eaa9ab41c8d8ff980"
+}

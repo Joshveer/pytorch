@@ -1,0 +1,23 @@
+2.16.0.dev20261115 7cf0bf7e399995dea0d57e0c7ba51010757c7ec0
+static equal widths: 2
+second-large static warm queued us/call: 55.48563785851002
+unrestricted equal widths: 2
+second-large unrestricted warm queued us/call: 174.99219393357635
+width matches True False new graphs 0
+width matches False True new graphs 0
+width matches False False new graphs 0
+width matches True True new graphs 0
+unrestricted all four combinations match eager; 1 compiled graphs
+prove_first equal widths: 3
+second-large prove_first warm queued us/call: 171.29819025285542
+prove_second equal widths: 3
+second-large prove_second warm queued us/call: 46.479166485369205
+prove_both equal widths: 1
+second-large prove_both warm queued us/call: 62.675768276676536
+branch_guard equal widths: 3
+second-large branch_guard warm queued us/call: 46.936183935031295
+width matches True False new graphs 1
+width matches False True new graphs 0
+width matches False False new graphs 0
+width matches True True new graphs 0
+branch_guard all four combinations match eager; 2 compiled graphs

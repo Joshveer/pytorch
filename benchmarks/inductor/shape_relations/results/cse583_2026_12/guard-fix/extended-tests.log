@@ -1,0 +1,211 @@
+Runtime 2.17.0.dev20261210 6cde747d96b3423596104a501758e98906c2521b module work/guard-fix/torch/fx/experimental/symbolic_shapes.py
+test_deserialize_symexpr_add_backed_var_to_val_symbol (__main__.TestGuardsExpressions.test_deserialize_symexpr_add_backed_var_to_val_symbol) ... ok
+test_deserialize_symexpr_float_hint_not_truncated (__main__.TestGuardsExpressions.test_deserialize_symexpr_float_hint_not_truncated) ... ok
+test_deserialize_symexpr_float_symbol (__main__.TestGuardsExpressions.test_deserialize_symexpr_float_symbol) ... ok
+test_deserialize_symexpr_keeps_symbolic (__main__.TestGuardsExpressions.test_deserialize_symexpr_keeps_symbolic) ... ok
+test_deserialize_symexpr_max_min_installs_no_guard (__main__.TestGuardsExpressions.test_deserialize_symexpr_max_min_installs_no_guard) ... ok
+test_deserialize_symexpr_replay_under_translation_validation (__main__.TestGuardsExpressions.test_deserialize_symexpr_replay_under_translation_validation) ... ok
+test_deserialize_symexpr_resolves_sympy_interp_names (__main__.TestGuardsExpressions.test_deserialize_symexpr_resolves_sympy_interp_names) ... ok
+test_deserialize_symexpr_singleton_int_symbol (__main__.TestGuardsExpressions.test_deserialize_symexpr_singleton_int_symbol) ... ok
+test_deserialize_symexpr_unbacked_int_symbol (__main__.TestGuardsExpressions.test_deserialize_symexpr_unbacked_int_symbol) ... ok
+test_deserialize_symexpr_unregistered_symbol_is_descriptive (__main__.TestGuardsExpressions.test_deserialize_symexpr_unregistered_symbol_is_descriptive) ... ok
+test_guard_or_false (__main__.TestGuardsExpressions.test_guard_or_false) ... ok
+test_guard_or_true (__main__.TestGuardsExpressions.test_guard_or_true) ... ok
+test_guards_disjunction (__main__.TestGuardsExpressions.test_guards_disjunction) ... ok
+test_guards_float_div (__main__.TestGuardsExpressions.test_guards_float_div) ... ok
+test_guards_float_print (__main__.TestGuardsExpressions.test_guards_float_print) ... ok
+test_guards_gt_lt (__main__.TestGuardsExpressions.test_guards_gt_lt) ... ok
+test_python_mod_padding_no_recompile (__main__.TestGuardsExpressions.test_python_mod_padding_no_recompile)
+Test that padding with PythonMod and slicing back to original size ... ok
+test_remove_symbols_without_guarding (__main__.TestGuardsExpressions.test_remove_symbols_without_guarding) ... ok
+test_size_comparison_no_recompile (__main__.TestGuardsExpressions.test_size_comparison_no_recompile)
+Test that size comparisons don't cause recompilation. ... ok
+test_dim_constraints_reduce_congruences_simple (__main__.TestDimConstraints.test_dim_constraints_reduce_congruences_simple) ... ok
+test_dim_constraints_reduce_inequalities_error (__main__.TestDimConstraints.test_dim_constraints_reduce_inequalities_error) ... ok
+test_dim_constraints_reduce_inequalities_simple (__main__.TestDimConstraints.test_dim_constraints_reduce_inequalities_simple) ... ok
+test_dim_constraints_solve_full (__main__.TestDimConstraints.test_dim_constraints_solve_full) ... ok
+test_simplify_max_1_0 (__main__.TestDimConstraints.test_simplify_max_1_0) ... ok
+test_clean_div_simplify (__main__.TestFloorDiv.test_clean_div_simplify) ... ok
+test_floordiv_assumptions (__main__.TestFloorDiv.test_floordiv_assumptions) ... ok
+test_floordiv_div_by_one (__main__.TestFloorDiv.test_floordiv_div_by_one) ... ok
+test_floordiv_div_does_not_generate_non_int_rational (__main__.TestFloorDiv.test_floordiv_div_does_not_generate_non_int_rational) ... ok
+test_floordiv_float_int (__main__.TestFloorDiv.test_floordiv_float_int) ... ok
+test_floordiv_simplify (__main__.TestFloorDiv.test_floordiv_simplify) ... ok
+test_floordiv_simplify_with_divisibility_guard (__main__.TestFloorDiv.test_floordiv_simplify_with_divisibility_guard) ... ok
+test_floordiv_simplify_with_unbacked_runtime_assert (__main__.TestFloorDiv.test_floordiv_simplify_with_unbacked_runtime_assert) ... ok
+test_sympy_mod_mixed_operands (__main__.TestSympyMod.test_sympy_mod_mixed_operands) ... ok
+test_sympy_mod_plain_int_operands (__main__.TestSympyMod.test_sympy_mod_plain_int_operands) ... ok
+test_sympy_mod_plain_int_operands_negative (__main__.TestSympyMod.test_sympy_mod_plain_int_operands_negative) ... ok
+test_sympy_mod_sympy_operands (__main__.TestSympyMod.test_sympy_mod_sympy_operands) ... ok
+test_negative_constant_returns_none (__main__.TestMaybeFastEvalComparison.test_negative_constant_returns_none)
+Test that sum with negative constant returns None (undecidable). ... ok
+test_non_zero_rhs_returns_none (__main__.TestMaybeFastEvalComparison.test_non_zero_rhs_returns_none)
+Test that comparison with non-zero RHS returns None. ... ok
+test_nonneg_constant_in_sum (__main__.TestMaybeFastEvalComparison.test_nonneg_constant_in_sum)
+Test that sum with non-negative constant >= 0 returns True. ... ok
+test_single_nonneg_symbol_ge_zero (__main__.TestMaybeFastEvalComparison.test_single_nonneg_symbol_ge_zero)
+Test that a single non-negative symbol >= 0 returns True. ... ok
+test_sum_of_nonneg_ge_zero (__main__.TestMaybeFastEvalComparison.test_sum_of_nonneg_ge_zero)
+Test that sum of non-negative symbols >= 0 returns True. ... ok
+test_sympy_interp_min_max_are_symbol_safe (__main__.TestMaybeFastEvalComparison.test_sympy_interp_min_max_are_symbol_safe) ... ok
+test_unbacked_slice_assignment_same_bounds (__main__.TestMaybeFastEvalComparison.test_unbacked_slice_assignment_same_bounds) ... ok
+test_unbacked_symbol_with_default_range_returns_none (__main__.TestMaybeFastEvalComparison.test_unbacked_symbol_with_default_range_returns_none)
+Test that unbacked symbols with default range [-inf, inf] return None. ... ok
+test_unhandled_expr_type_returns_none (__main__.TestMaybeFastEvalComparison.test_unhandled_expr_type_returns_none)
+Test that unhandled expression types return None. ... ok
+test_zero_le_sum_of_nonneg (__main__.TestMaybeFastEvalComparison.test_zero_le_sum_of_nonneg)
+Test that 0 <= sum of non-negative symbols returns True. ... ok
+test_indeterminate_singleton_int_comparison_is_not_statically_evaluated (__main__.TestSingletonIntStaticEval.test_indeterminate_singleton_int_comparison_is_not_statically_evaluated) ... ok
+test_mixed_singleton_int_expr_is_not_statically_evaluated (__main__.TestSingletonIntStaticEval.test_mixed_singleton_int_expr_is_not_statically_evaluated) ... ok
+test_singleton_int_coefficient_is_statically_evaluated (__main__.TestSingletonIntStaticEval.test_singleton_int_coefficient_is_statically_evaluated) ... ok
+test_singleton_int_only_expr_can_be_statically_evaluated (__main__.TestSingletonIntStaticEval.test_singleton_int_only_expr_can_be_statically_evaluated) ... ok
+test_unsupported_singleton_int_expr_is_not_statically_evaluated (__main__.TestSingletonIntStaticEval.test_unsupported_singleton_int_expr_is_not_statically_evaluated) ... ok
+test_arith_ops (__main__.TestPySymInt.test_arith_ops) ... ok
+test_aten_ops (__main__.TestPySymInt.test_aten_ops) ... ok
+test_avg_pool1d_unbacked_symint (__main__.TestPySymInt.test_avg_pool1d_unbacked_symint) ... ok
+test_avg_pool2d_unbacked_symint (__main__.TestPySymInt.test_avg_pool2d_unbacked_symint) ... ok
+test_avg_pool3d_unbacked_symint (__main__.TestPySymInt.test_avg_pool3d_unbacked_symint) ... ok
+test_avoid_unbacked_substitution (__main__.TestPySymInt.test_avoid_unbacked_substitution) ... ok
+test_backed_size_oblivious_negative_int_input (__main__.TestPySymInt.test_backed_size_oblivious_negative_int_input) ... ok
+test_backed_size_oblivious_nonnegative_int_input (__main__.TestPySymInt.test_backed_size_oblivious_nonnegative_int_input) ... ok
+test_baddbmm_symint (__main__.TestPySymInt.test_baddbmm_symint) ... ok
+test_binary (__main__.TestPySymInt.test_binary) ... ok
+test_build_proxy_for_nary_min_max (__main__.TestPySymInt.test_build_proxy_for_nary_min_max)
+Test that _build_proxy_for_sym_expr correctly handles flattened ... ok
+test_build_proxy_for_optimized_add (__main__.TestPySymInt.test_build_proxy_for_optimized_add)
+Test that _build_proxy_for_sym_expr correctly handles flattened ... ok
+test_build_proxy_for_pow (__main__.TestPySymInt.test_build_proxy_for_pow)
+Test that _build_proxy_for_sym_expr correctly handles sympy.Pow. ... ok
+test_build_proxy_untracked_symint_cycle_error (__main__.TestPySymInt.test_build_proxy_untracked_symint_cycle_error)
+half == s0 is computed from an untracked w == 2*s0 and becomes the s0 ... ok
+test_build_proxy_untracked_symint_no_cross_symbol_cycle (__main__.TestPySymInt.test_build_proxy_untracked_symint_no_cross_symbol_cycle)
+p == s1 is computed from an untracked a == s0 and q == s0 from an ... ok
+test_build_proxy_untracked_symint_no_cycle (__main__.TestPySymInt.test_build_proxy_untracked_symint_no_cycle)
+A SymInt computed with proxy tracing disabled (as DTensor sharding ... ok
+test_build_proxy_untracked_symint_no_tangent_dependency (__main__.TestPySymInt.test_build_proxy_untracked_symint_no_tangent_dependency)
+AOTAutograd tracks the tangent placeholders before the forward runs, so ... ok
+test_build_proxy_untracked_symint_rounding (__main__.TestPySymInt.test_build_proxy_untracked_symint_rounding)
+A size computed with proxy tracing disabled (as DTensor sharding ... ok
+test_canonicalize_bool_expr_constant_difference (__main__.TestPySymInt.test_canonicalize_bool_expr_constant_difference) ... ok
+test_data_dependent_guard (__main__.TestPySymInt.test_data_dependent_guard) ... ok
+test_data_dependent_guard_propagate_real_tensors (__main__.TestPySymInt.test_data_dependent_guard_propagate_real_tensors) ... W1211 22:12:20.065000 34512 torch/fx/experimental/symbolic_shapes.py:8702] propagate_real_tensors evaluate_expr(Eq(u0, 0)) -> True
+ok
+test_debug_has_internal_overlap_unbacked (__main__.TestPySymInt.test_debug_has_internal_overlap_unbacked) ... ok
+test_deepcopy (__main__.TestPySymInt.test_deepcopy) ... ok
+test_duck_shape (__main__.TestPySymInt.test_duck_shape) ... ok
+test_ephemeral_source_simplification (__main__.TestPySymInt.test_ephemeral_source_simplification) ... ok
+test_ephemeral_source_unified_with_non_ephemeral_source (__main__.TestPySymInt.test_ephemeral_source_unified_with_non_ephemeral_source) ... ok
+test_evaluate_expr_float_without_hint (__main__.TestPySymInt.test_evaluate_expr_float_without_hint) ... ok
+test_expect_true_basic (__main__.TestPySymInt.test_expect_true_basic) ... ok
+test_expect_true_double_digits (__main__.TestPySymInt.test_expect_true_double_digits) ... ok
+test_expect_true_prefer_later (__main__.TestPySymInt.test_expect_true_prefer_later) ... ok
+test_expect_true_refine_range (__main__.TestPySymInt.test_expect_true_refine_range) ... ok
+test_expect_true_with_s0 (__main__.TestPySymInt.test_expect_true_with_s0) ... ok
+test_floor_clean_div_axioms (__main__.TestPySymInt.test_floor_clean_div_axioms) ... ok
+test_floordiv_static (__main__.TestPySymInt.test_floordiv_static) ... ok
+test_fx_trace_intlist (__main__.TestPySymInt.test_fx_trace_intlist) ... ok
+test_guard_int (__main__.TestPySymInt.test_guard_int) ... ok
+test_guard_refine_range (__main__.TestPySymInt.test_guard_refine_range) ... ok
+test_guard_size_oblivious_dynamo_unbacked (__main__.TestPySymInt.test_guard_size_oblivious_dynamo_unbacked) ... work/guard-fix/cache-validation-env/lib/python3.13/site-packages/torch/_dynamo/variables/torch.py:2678: FutureWarning: guard_size_oblivious will be removed. Consider using explicit unbacked handling     potentially utilizing guard_or_false, guard_or_true, or statically_known_true
+  torch.fx.experimental.symbolic_shapes.guard_size_oblivious(  # type: ignore[deprecated]
+ok
+test_guard_size_oblivious_emptiness_checks (__main__.TestPySymInt.test_guard_size_oblivious_emptiness_checks) ... work/guard-fix/test/test_dynamic_shapes.py:2241: FutureWarning: guard_size_oblivious will be removed. Consider using explicit unbacked handling     potentially utilizing guard_or_false, guard_or_true, or statically_known_true
+  self.assertFalse(guard_size_oblivious(u0 == 0))
+work/guard-fix/test/test_dynamic_shapes.py:2242: FutureWarning: guard_size_oblivious will be removed. Consider using explicit unbacked handling     potentially utilizing guard_or_false, guard_or_true, or statically_known_true
+  self.assertTrue(guard_size_oblivious(u0 != 0))
+work/guard-fix/test/test_dynamic_shapes.py:2243: FutureWarning: guard_size_oblivious will be removed. Consider using explicit unbacked handling     potentially utilizing guard_or_false, guard_or_true, or statically_known_true
+  self.assertTrue(guard_size_oblivious(u0 > 0))
+work/guard-fix/test/test_dynamic_shapes.py:2244: FutureWarning: guard_size_oblivious will be removed. Consider using explicit unbacked handling     potentially utilizing guard_or_false, guard_or_true, or statically_known_true
+  self.assertTrue(guard_size_oblivious(u0 >= 1))
+work/guard-fix/test/test_dynamic_shapes.py:2245: FutureWarning: guard_size_oblivious will be removed. Consider using explicit unbacked handling     potentially utilizing guard_or_false, guard_or_true, or statically_known_true
+  self.assertTrue(guard_size_oblivious(0 < u0))
+ok
+test_guard_size_oblivious_other_predicates_use_guard_bool (__main__.TestPySymInt.test_guard_size_oblivious_other_predicates_use_guard_bool) ... work/guard-fix/test/test_dynamic_shapes.py:2252: FutureWarning: guard_size_oblivious will be removed. Consider using explicit unbacked handling     potentially utilizing guard_or_false, guard_or_true, or statically_known_true
+  guard_size_oblivious(u0 > 0)
+work/guard-fix/test/test_dynamic_shapes.py:2255: FutureWarning: guard_size_oblivious will be removed. Consider using explicit unbacked handling     potentially utilizing guard_or_false, guard_or_true, or statically_known_true
+  guard_size_oblivious(u0 == 5)
+work/guard-fix/test/test_dynamic_shapes.py:2256: FutureWarning: guard_size_oblivious will be removed. Consider using explicit unbacked handling     potentially utilizing guard_or_false, guard_or_true, or statically_known_true
+  self.assertIs(guard_size_oblivious(True), True)
+ok
+test_guarding_hint_or_throw_float_does_not_cache_hint_numerator_1_0 (__main__.TestPySymInt.test_guarding_hint_or_throw_float_does_not_cache_hint_numerator_1_0) ... ok
+test_guarding_hint_or_throw_float_does_not_cache_hint_numerator_64_0 (__main__.TestPySymInt.test_guarding_hint_or_throw_float_does_not_cache_hint_numerator_64_0) ... ok
+test_guarding_hint_or_throw_float_hint0 (__main__.TestPySymInt.test_guarding_hint_or_throw_float_hint0) ... ok
+test_guarding_hint_or_throw_float_hint_0_125 (__main__.TestPySymInt.test_guarding_hint_or_throw_float_hint_0_125) ... ok
+test_hash_size (__main__.TestPySymInt.test_hash_size) ... ok
+test_int_bool (__main__.TestPySymInt.test_int_bool) ... ok
+test_int_conversion (__main__.TestPySymInt.test_int_conversion) ... ok
+test_int_to_float (__main__.TestPySymInt.test_int_to_float) ... ok
+test_linalg_qr_unbacked_symint (__main__.TestPySymInt.test_linalg_qr_unbacked_symint) ... ok
+test_lu_unpack_unbacked_symint (__main__.TestPySymInt.test_lu_unpack_unbacked_symint) ... ok
+test_max_of_unique_summation_opt (__main__.TestPySymInt.test_max_of_unique_summation_opt) ... ok
+test_max_pool2d_unbacked_symint (__main__.TestPySymInt.test_max_pool2d_unbacked_symint) ... ok
+test_max_pool3d_unbacked_symint (__main__.TestPySymInt.test_max_pool3d_unbacked_symint) ... ok
+test_meta_symint (__main__.TestPySymInt.test_meta_symint) ... ok
+test_min_max_simplify_with_value_ranges (__main__.TestPySymInt.test_min_max_simplify_with_value_ranges) ... ok
+test_mul_int_oo_nan (__main__.TestPySymInt.test_mul_int_oo_nan) ... ok
+test_non_overlapping_and_dense_backed (__main__.TestPySymInt.test_non_overlapping_and_dense_backed) ... ok
+test_non_overlapping_and_dense_unbacked (__main__.TestPySymInt.test_non_overlapping_and_dense_unbacked) ... ok
+test_numel (__main__.TestPySymInt.test_numel) ... ok
+test_numpy_sym_max (__main__.TestPySymInt.test_numpy_sym_max) ... ok
+test_numpy_sym_min (__main__.TestPySymInt.test_numpy_sym_min) ... ok
+test_pdist_forward_unbacked_symint (__main__.TestPySymInt.test_pdist_forward_unbacked_symint) ... ok
+test_pixel_shuffle_unbacked_symint (__main__.TestPySymInt.test_pixel_shuffle_unbacked_symint) ... ok
+test_prefer_deferred_runtime_assertions_over_guards (__main__.TestPySymInt.test_prefer_deferred_runtime_assertions_over_guards) ... ok
+test_prims_is_non_overlapping_and_dense_or_false (__main__.TestPySymInt.test_prims_is_non_overlapping_and_dense_or_false) ... ok
+test_print_readable_with_symints (__main__.TestPySymInt.test_print_readable_with_symints) ... ok
+test_reflection_pad1d_unbacked_symint (__main__.TestPySymInt.test_reflection_pad1d_unbacked_symint) ... ok
+test_reflection_pad2d_unbacked_symint (__main__.TestPySymInt.test_reflection_pad2d_unbacked_symint) ... ok
+test_reflection_pad3d_unbacked_symint (__main__.TestPySymInt.test_reflection_pad3d_unbacked_symint) ... ok
+test_rename_unbacked_to_preserves_existing_backed_replacement (__main__.TestPySymInt.test_rename_unbacked_to_preserves_existing_backed_replacement) ... ok
+test_rename_unbacked_to_preserves_transitive_backed_replacement (__main__.TestPySymInt.test_rename_unbacked_to_preserves_transitive_backed_replacement) ... ok
+test_rename_unbacked_to_raises_on_disjoint_ranges (__main__.TestPySymInt.test_rename_unbacked_to_raises_on_disjoint_ranges) ... ok
+test_rename_unbacked_to_skips_range_widening_alias (__main__.TestPySymInt.test_rename_unbacked_to_skips_range_widening_alias) ... ok
+test_rename_unbacked_to_unifies_existing_unbacked (__main__.TestPySymInt.test_rename_unbacked_to_unifies_existing_unbacked) ... ok
+test_rename_unbacked_to_unifies_on_double_propagation (__main__.TestPySymInt.test_rename_unbacked_to_unifies_on_double_propagation) ... ok
+test_rename_unbacked_to_unifies_two_backed_terminals (__main__.TestPySymInt.test_rename_unbacked_to_unifies_two_backed_terminals) ... ok
+test_rename_unbacked_to_unifies_unbacked_alias_onto_backed_dest (__main__.TestPySymInt.test_rename_unbacked_to_unifies_unbacked_alias_onto_backed_dest) ... ok
+test_rename_unbacked_to_unifies_unbacked_dest (__main__.TestPySymInt.test_rename_unbacked_to_unifies_unbacked_dest) ... ok
+test_replication_pad1d_unbacked_symint (__main__.TestPySymInt.test_replication_pad1d_unbacked_symint) ... ok
+test_replication_pad2d_unbacked_symint (__main__.TestPySymInt.test_replication_pad2d_unbacked_symint) ... ok
+test_replication_pad3d_unbacked_symint (__main__.TestPySymInt.test_replication_pad3d_unbacked_symint) ... ok
+test_reverse_arith_ops (__main__.TestPySymInt.test_reverse_arith_ops) ... ok
+test_roundtrip (__main__.TestPySymInt.test_roundtrip) ... ok
+test_size_expressions (__main__.TestPySymInt.test_size_expressions) ... ok
+test_slice_backed_size_oblivious (__main__.TestPySymInt.test_slice_backed_size_oblivious) ... ok
+test_specialize_zero_one (__main__.TestPySymInt.test_specialize_zero_one) ... ok
+test_statically_known_false (__main__.TestPySymInt.test_statically_known_false) ... ok
+test_statically_known_true (__main__.TestPySymInt.test_statically_known_true) ... ok
+test_stride (__main__.TestPySymInt.test_stride) ... ok
+test_sym_ceil (__main__.TestPySymInt.test_sym_ceil) ... ok
+test_sym_floor (__main__.TestPySymInt.test_sym_floor) ... ok
+test_sym_int (__main__.TestPySymInt.test_sym_int) ... ok
+test_sym_int_round (__main__.TestPySymInt.test_sym_int_round) ... ok
+test_sym_ite (__main__.TestPySymInt.test_sym_ite) ... ok
+test_sym_log2 (__main__.TestPySymInt.test_sym_log2) ... ok
+test_sym_max_multi_max_simplify (__main__.TestPySymInt.test_sym_max_multi_max_simplify) ... ok
+test_sym_sqrt (__main__.TestPySymInt.test_sym_sqrt) ... ok
+test_sym_sum (__main__.TestPySymInt.test_sym_sum) ... ok
+test_sym_trunc (__main__.TestPySymInt.test_sym_trunc) ... ok
+test_symint_args (__main__.TestPySymInt.test_symint_args) ... ok
+test_symint_array_ref_error_message (__main__.TestPySymInt.test_symint_array_ref_error_message) ... ok
+test_symint_as_scalar (__main__.TestPySymInt.test_symint_as_scalar) ... ok
+test_symint_bitwise_and (__main__.TestPySymInt.test_symint_bitwise_and) ... ok
+test_symint_bitwise_or (__main__.TestPySymInt.test_symint_bitwise_or) ... ok
+test_symint_bitwise_xor (__main__.TestPySymInt.test_symint_bitwise_xor) ... ok
+test_symint_vargs (__main__.TestPySymInt.test_symint_vargs) ... ok
+test_sympify_symint (__main__.TestPySymInt.test_sympify_symint) ... ok
+test_sympy_interp_guard_eval_simulation (__main__.TestPySymInt.test_sympy_interp_guard_eval_simulation) ... ok
+test_sympy_interp_is_non_overlapping_and_dense_flat_args (__main__.TestPySymInt.test_sympy_interp_is_non_overlapping_and_dense_flat_args) ... ok
+test_sympy_optimized_add (__main__.TestPySymInt.test_sympy_optimized_add) ... ok
+test_sympy_optimized_add_binary_search (__main__.TestPySymInt.test_sympy_optimized_add_binary_search) ... ok
+test_tensor_factory_with_symint (__main__.TestPySymInt.test_tensor_factory_with_symint) ... ok
+test_tracing_sym_ite (__main__.TestPySymInt.test_tracing_sym_ite) ... ok
+test_unbacked_size_range_refines_to_zero_one (__main__.TestPySymInt.test_unbacked_size_range_refines_to_zero_one) ... ok
+test_unbacked_size_replaced_by_zero_one (__main__.TestPySymInt.test_unbacked_size_replaced_by_zero_one) ... ok
+test_unbacked_substitution (__main__.TestPySymInt.test_unbacked_substitution) ... ok
+test_unbacked_symbool_eq_expect_true (__main__.TestPySymInt.test_unbacked_symbool_eq_expect_true) ... ok
+
+----------------------------------------------------------------------
+Ran 168 tests in 5.115s
+
+OK

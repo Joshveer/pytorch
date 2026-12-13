@@ -1,0 +1,149 @@
+test_amax_unsqueeze_training_False_unequal_first_False_mps (__main__.TestGeneralShapeFusionMPS.test_amax_unsqueeze_training_False_unequal_first_False_mps) ... work/branch-test/lib/python3.13/site-packages/torch/_dynamo/pgo.py:605: UserWarning: dynamo_pgo force disabled by torch.compiler.config.force_disable_caches
+  warn_once(
+FAIL
+test_amax_unsqueeze_training_False_unequal_first_True_mps (__main__.TestGeneralShapeFusionMPS.test_amax_unsqueeze_training_False_unequal_first_True_mps) ... work/branch-test/lib/python3.13/site-packages/torch/_dynamo/pgo.py:605: UserWarning: dynamo_pgo force disabled by torch.compiler.config.force_disable_caches
+  warn_once(
+FAIL
+test_amax_unsqueeze_training_True_unequal_first_False_mps (__main__.TestGeneralShapeFusionMPS.test_amax_unsqueeze_training_True_unequal_first_False_mps) ... work/branch-test/lib/python3.13/site-packages/torch/_dynamo/pgo.py:605: UserWarning: dynamo_pgo force disabled by torch.compiler.config.force_disable_caches
+  warn_once(
+FAIL
+test_amax_unsqueeze_training_True_unequal_first_True_mps (__main__.TestGeneralShapeFusionMPS.test_amax_unsqueeze_training_True_unequal_first_True_mps) ... work/branch-test/lib/python3.13/site-packages/torch/_dynamo/pgo.py:605: UserWarning: dynamo_pgo force disabled by torch.compiler.config.force_disable_caches
+  warn_once(
+FAIL
+
+======================================================================
+FAIL: test_amax_unsqueeze_training_False_unequal_first_False_mps (__main__.TestGeneralShapeFusionMPS.test_amax_unsqueeze_training_False_unequal_first_False_mps)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "work/branch-test/lib/python3.13/site-packages/torch/testing/_internal/common_utils.py", line 4389, in wrapper
+    method(*args, **kwargs)
+    ~~~~~~^^^^^^^^^^^^^^^^^
+  File "work/branch-test/lib/python3.13/site-packages/torch/testing/_internal/common_device_type.py", line 752, in instantiated_test
+    result = test(self, **param_kwargs)
+  File "work/pytorch/test/inductor/test_general_shape_fusion.py", line 121, in test_amax_unsqueeze
+    self.check_stream(device, fn, shapes, training, False)
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "work/pytorch/test/inductor/test_general_shape_fusion.py", line 158, in check_stream
+    self.assertEqual(
+    ~~~~~~~~~~~~~~~~^
+        codes[0].count("= async_compile.metal("),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        1 if pair[0] == pair[1] else 2,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "work/branch-test/lib/python3.13/site-packages/torch/testing/_internal/common_utils.py", line 5442, in assertEqual
+    raise error_metas.pop()[0].to_error(  # type: ignore[index]
+    ...<4 lines>...
+    )
+AssertionError: Scalars are not equal!
+
+Expected 1 but got 2.
+Absolute difference: 1
+Relative difference: 1.0
+
+To execute this test, run the following from the base repo dir:
+    python test/inductor/test_general_shape_fusion.py TestGeneralShapeFusionMPS.test_amax_unsqueeze_training_False_unequal_first_False_mps
+
+This message can be suppressed by setting PYTORCH_PRINT_REPRO_ON_FAILURE=0
+
+======================================================================
+FAIL: test_amax_unsqueeze_training_False_unequal_first_True_mps (__main__.TestGeneralShapeFusionMPS.test_amax_unsqueeze_training_False_unequal_first_True_mps)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "work/branch-test/lib/python3.13/site-packages/torch/testing/_internal/common_utils.py", line 4389, in wrapper
+    method(*args, **kwargs)
+    ~~~~~~^^^^^^^^^^^^^^^^^
+  File "work/branch-test/lib/python3.13/site-packages/torch/testing/_internal/common_device_type.py", line 752, in instantiated_test
+    result = test(self, **param_kwargs)
+  File "work/pytorch/test/inductor/test_general_shape_fusion.py", line 121, in test_amax_unsqueeze
+    self.check_stream(device, fn, shapes, training, False)
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "work/pytorch/test/inductor/test_general_shape_fusion.py", line 162, in check_stream
+    self.assertEqual(len(graphs), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^
+  File "work/branch-test/lib/python3.13/site-packages/torch/testing/_internal/common_utils.py", line 5442, in assertEqual
+    raise error_metas.pop()[0].to_error(  # type: ignore[index]
+    ...<4 lines>...
+    )
+AssertionError: Scalars are not equal!
+
+Expected 2 but got 1.
+Absolute difference: 1
+Relative difference: 0.5
+
+To execute this test, run the following from the base repo dir:
+    python test/inductor/test_general_shape_fusion.py TestGeneralShapeFusionMPS.test_amax_unsqueeze_training_False_unequal_first_True_mps
+
+This message can be suppressed by setting PYTORCH_PRINT_REPRO_ON_FAILURE=0
+
+======================================================================
+FAIL: test_amax_unsqueeze_training_True_unequal_first_False_mps (__main__.TestGeneralShapeFusionMPS.test_amax_unsqueeze_training_True_unequal_first_False_mps)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "work/branch-test/lib/python3.13/site-packages/torch/testing/_internal/common_utils.py", line 4389, in wrapper
+    method(*args, **kwargs)
+    ~~~~~~^^^^^^^^^^^^^^^^^
+  File "work/branch-test/lib/python3.13/site-packages/torch/testing/_internal/common_device_type.py", line 752, in instantiated_test
+    result = test(self, **param_kwargs)
+  File "work/pytorch/test/inductor/test_general_shape_fusion.py", line 121, in test_amax_unsqueeze
+    self.check_stream(device, fn, shapes, training, False)
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "work/pytorch/test/inductor/test_general_shape_fusion.py", line 158, in check_stream
+    self.assertEqual(
+    ~~~~~~~~~~~~~~~~^
+        codes[0].count("= async_compile.metal("),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        1 if pair[0] == pair[1] else 2,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "work/branch-test/lib/python3.13/site-packages/torch/testing/_internal/common_utils.py", line 5442, in assertEqual
+    raise error_metas.pop()[0].to_error(  # type: ignore[index]
+    ...<4 lines>...
+    )
+AssertionError: Scalars are not equal!
+
+Expected 1 but got 2.
+Absolute difference: 1
+Relative difference: 1.0
+
+To execute this test, run the following from the base repo dir:
+    python test/inductor/test_general_shape_fusion.py TestGeneralShapeFusionMPS.test_amax_unsqueeze_training_True_unequal_first_False_mps
+
+This message can be suppressed by setting PYTORCH_PRINT_REPRO_ON_FAILURE=0
+
+======================================================================
+FAIL: test_amax_unsqueeze_training_True_unequal_first_True_mps (__main__.TestGeneralShapeFusionMPS.test_amax_unsqueeze_training_True_unequal_first_True_mps)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "work/branch-test/lib/python3.13/site-packages/torch/testing/_internal/common_utils.py", line 4389, in wrapper
+    method(*args, **kwargs)
+    ~~~~~~^^^^^^^^^^^^^^^^^
+  File "work/branch-test/lib/python3.13/site-packages/torch/testing/_internal/common_device_type.py", line 752, in instantiated_test
+    result = test(self, **param_kwargs)
+  File "work/pytorch/test/inductor/test_general_shape_fusion.py", line 121, in test_amax_unsqueeze
+    self.check_stream(device, fn, shapes, training, False)
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "work/pytorch/test/inductor/test_general_shape_fusion.py", line 162, in check_stream
+    self.assertEqual(len(graphs), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^
+  File "work/branch-test/lib/python3.13/site-packages/torch/testing/_internal/common_utils.py", line 5442, in assertEqual
+    raise error_metas.pop()[0].to_error(  # type: ignore[index]
+    ...<4 lines>...
+    )
+AssertionError: Scalars are not equal!
+
+Expected 2 but got 1.
+Absolute difference: 1
+Relative difference: 0.5
+
+To execute this test, run the following from the base repo dir:
+    python test/inductor/test_general_shape_fusion.py TestGeneralShapeFusionMPS.test_amax_unsqueeze_training_True_unequal_first_True_mps
+
+This message can be suppressed by setting PYTORCH_PRINT_REPRO_ON_FAILURE=0
+
+----------------------------------------------------------------------
+Ran 4 tests in 1.527s
+
+FAILED (failures=4)

@@ -1,0 +1,11 @@
+--- a/torch/_inductor/fx_passes/post_grad.py
++++ b/torch/_inductor/fx_passes/post_grad.py
+@@ -1518,6 +1518,8 @@
+     if cat_items_args_order != list(range(len(split_sizes))):
+         return False
+ 
++    if not _has_only_layout_insensitive_users([cat_node]):
++        return False
+     # The cat is a fresh copy of the input, like a clone in remove_noop_ops.
+     return not _aliased_by_writing_op(cat_node, [match.kwargs["input_"]])
+ 

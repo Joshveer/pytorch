@@ -1,0 +1,5 @@
+V1211 22:22:06.745000 36521 torch/_dynamo/_recompile_reasons.py:382] [0/1] [__recompiles] Recompiling function f in outputs/project-eval/reshape-investigation/acceptance/issue_repro.py:9
+V1211 22:22:06.745000 36521 torch/_dynamo/_recompile_reasons.py:382] [0/1] [__recompiles]     triggered by the following guard failure(s):
+V1211 22:22:06.745000 36521 torch/_dynamo/_recompile_reasons.py:382] [0/1] [__recompiles]     - 0/0: y.size()[1] == (x.size()[0] // y.size()[0])  # return x.view(y.shape)  # outputs/project-eval/reshape-investigation/acceptance/issue_repro.py:10 in f (_refs/__init__.py:4178 in _reshape_view_helper_core_alg)
+1
+2

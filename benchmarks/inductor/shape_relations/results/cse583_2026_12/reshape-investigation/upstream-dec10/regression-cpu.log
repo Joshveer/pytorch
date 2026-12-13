@@ -1,0 +1,17 @@
+2.17.0.dev20261210 6cde747d96b3423596104a501758e98906c2521b
+(5, 8, 12, 7) (672, 84, 7, 1) (672, 84, 7, 1) 0
+(2, 3, 4, 5) (48, 12, 3, 1) (60, 20, 5, 1) 44
+Traceback (most recent call last):
+  File "outputs/project-eval/reshape-investigation/upstream-dec10/regression.py", line 28, in <module>
+    test_shape_change(sys.argv[1] if len(sys.argv) > 1 else "cpu")
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "outputs/project-eval/reshape-investigation/upstream-dec10/regression.py", line 22, in test_shape_change
+    torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "work/upstream-dec10/lib/python3.13/site-packages/torch/testing/_comparison.py", line 1689, in assert_close
+    raise error_metas[0].to_error(msg)
+AssertionError: Tensor-likes are not equal!
+
+Mismatched elements: 44 / 120 (36.7%)
+Greatest absolute difference: 2.0 at index (0, 0, 0, 3)
+Greatest relative difference: 0.5 at index (0, 0, 0, 3)

@@ -1,0 +1,39 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>First-call and shape-switch costs</title>
+<style>body{max-width:1080px;margin:4vw auto;padding:0 20px;color:#172e38;font:16px/1.55 system-ui}
+h1,h2{line-height:1.18}p{max-width:82ch}div{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:right;padding:9px;border-bottom:1px solid #cbd9df;font-variant-numeric:tabular-nums}
+th{background:#eaf1f2}td:first-child,th:first-child{text-align:left}td{white-space:nowrap}
+a{color:#006450}@media print{table{font-size:9pt}td,th{padding:4px}div{overflow:visible}}</style>
+<h1>When does a faster kernel pay for compiling another graph?</h1>
+<p>On the A40, the team compiler saved about 7–8 microseconds per warm call in the statistics example.
+The first unequal input took more than half a second because the compiler built a second graph.
+That one event can dominate a short run.</p>
+<h2>Time to the first result</h2>
+<div><table><thead><tr><th>GPU</th><th>Shapes</th><th>Cases</th><th>Base ms</th><th>Team ms</th><th>Paired Δ ms</th></tr></thead><tbody><tr><td>Apple M2</td><td>Dynamic</td><td>21</td><td>242.4</td><td>180.8</td><td>-39.9</td></tr><tr><td>Apple M2</td><td>Static</td><td>21</td><td>199.6</td><td>112.5</td><td>-63.0</td></tr><tr><td>A40</td><td>Dynamic</td><td>21</td><td>624.7</td><td>733.1</td><td>-5.3</td></tr><tr><td>A40</td><td>Static</td><td>21</td><td>572.9</td><td>617.9</td><td>2.3</td></tr><tr><td>RTX PRO 6000</td><td>Dynamic</td><td>21</td><td>326.0</td><td>331.2</td><td>-13.8</td></tr><tr><td>RTX PRO 6000</td><td>Static</td><td>21</td><td>300.9</td><td>265.0</td><td>-1.3</td></tr></tbody></table></div>
+<p>Each column shows a median across workloads after averaging the two process orders per workload.
+Δ is the median of the within-case differences, so it can differ from subtracting the first two columns.
+Positive Δ means the team took longer. Only cases passing all output and gradient checks in both revisions and runs are included.
+Excluded workloads across devices and modes were xsa_expand-bf16, xsa_unsqueeze-bf16.</p>
+<p>First-call time starts before <code>torch.compile</code> and ends after the first synchronized execution.
+It includes tracing, compilation, kernel launches and any first-use initialization. XSA and GroupNorm include backward.
+The suite resets Dynamo between cases and uses fresh cache directories per compiler process.
+Caches can warm across cases in a process. Dynamic always ran before static, and the first small softmax case pays process startup effects. These measurements cannot isolate compiler CPU time.</p>
+<h2>Cost when widths stop matching</h2>
+<div><table><thead><tr><th>GPU</th><th>Case</th><th>Graph added on</th><th>That call, ms</th><th>Saved µs per warm call</th><th>Estimated extra calls to break even</th></tr></thead><tbody><tr><td>Apple M2</td><td>stats-mixed</td><td>unequal</td><td>144.0–167.3</td><td>1203.36 / 1301.19</td><td>124 / 56</td></tr><tr><td>Apple M2</td><td>products-0</td><td>first unequal</td><td>186.1–210.2</td><td>28.96 / 164.75</td><td>7,340 / 118</td></tr><tr><td>Apple M2</td><td>products-1</td><td>first unequal</td><td>112.5–113.7</td><td>-0.78 / 47.64</td><td>no warm gain / no measured penalty</td></tr><tr><td>A40</td><td>stats-mixed</td><td>unequal</td><td>541.2–628.5</td><td>7.06 / 7.78</td><td>76,219 / 53,958</td></tr><tr><td>A40</td><td>products-0</td><td>first unequal</td><td>730.3–777.2</td><td>5.51 / 7.03</td><td>142,301 / 106,527</td></tr><tr><td>A40</td><td>products-1</td><td>first unequal</td><td>222.4–224.6</td><td>6.78 / 9.08</td><td>31,010 / 35,534</td></tr><tr><td>RTX PRO 6000</td><td>stats-mixed</td><td>unequal</td><td>295.3–299.0</td><td>2.15 / 2.33</td><td>108,885 / 100,615</td></tr><tr><td>RTX PRO 6000</td><td>products-0</td><td>first unequal</td><td>352.7–454.9</td><td>2.51 / 3.85</td><td>177,054 / 66,402</td></tr><tr><td>RTX PRO 6000</td><td>products-1</td><td>first unequal</td><td>100.0–100.2</td><td>3.05 / 3.20</td><td>33,035 / 31,435</td></tr></tbody></table></div>
+<p>Each row starts with matching widths. The statistics case goes from 512 and 512 to 512 and 520, then returns to equal.
+The product cases use two independent operations. The larger one comes first in products-0 and second in products-1.
+We changed the second pair alone, then the first pair alone, then both, then neither. The graph count records calls to the Inductor backend.
+The “graph added” column identifies the observed transition, without attributing it to a particular guard expression.</p>
+<p>On M2 and A40 the first pair becoming unequal triggered an extra graph in <em>both</em> product orderings in this suite.
+Both orderings reuse the same function and compiler process. This differs from the separate-process M2 test and warrants checking cache reuse before interpreting guard choice.</p>
+<h2>What the estimate assumes</h2>
+<p>For each run, we sum the extra time the team took on the first call and on the exact sequence of shape changes.
+We divide that difference by the time saved per matching-width warm call and round up. The two values separated by a slash
+correspond to the two process orders. A negative saving means the team ran slower. When the initial and transition costs
+are already lower, there is no measured penalty to recover. These estimates assume the same warm throughput and no further
+shape changes. Each transition was observed just once per run. The warm throughput uses 11 blocks of 12 queued calls per run,
+whereas individual transitions include synchronization. Treat break-even counts as scenarios, not guaranteed thresholds.</p>
+<p>Base <code>c7963399</code> and team <code>b5a0aeeb</code> use matching native binaries within each device.
+Rebuild with <code>python3 costs/analyze.py</code> from the project-eval directory. See
+<a href="costs.csv">per-run cost calculations</a> and <a href="transitions.csv">individual transitions</a>.</p></html>

@@ -1,0 +1,33 @@
+Inductor split → cat · local provenance · December 11, 2026
+
+Assessment
+
+I would lead with the in-graph numerical error. The reproducer reads the storage of an intermediate and returns an ordinary newly allocated vector, so fixing an escaping output alias at the end of lowering cannot recover the values already read. The second example demonstrates unexpected aliasing with a perfectly ordinary contiguous input. Both use the default Inductor backend, static inputs, no special fusion options, and no reordering of the pieces. This is a candidate correctness issue for maintainer triage. I found no exact report or open fix in the searches below. This search does not establish novelty.
+
+Runtime evidence comes from official 2.17.0.dev20261210 CPU on macOS arm64 (6cde747d96b3423596104a501758e98906c2521b). The full torch/_inductor/fx_passes/post_grad.py file at upstream main baee9fdf968b24ba0c29f1c3cdd4741af43af78e was byte-identical to the tested nightly (SHA-256 cd4eb10da70d952498e639ce5104c1fcd53cde1a9751a0e7db1e1c03b9050dec). Other modules may differ. Execution on a source build of that main revision remains unverified.
+
+Relevant source
+
+The post-grad predicate checks dimensions, inclusion, ordering, and possible writes. The replacement returns the original input. Existing machinery also checks whether storage-relative reads can observe a tensor's placement.
+https://github.com/pytorch/pytorch/blob/baee9fdf968b24ba0c29f1c3cdd4741af43af78e/torch/_inductor/fx_passes/post_grad.py#L1457-L1490
+https://github.com/pytorch/pytorch/blob/baee9fdf968b24ba0c29f1c3cdd4741af43af78e/torch/_inductor/fx_passes/post_grad.py#L2600-L2604
+https://github.com/pytorch/pytorch/blob/baee9fdf968b24ba0c29f1c3cdd4741af43af78e/torch/_inductor/fx_passes/post_grad.py#L1817-L1830
+
+Prior work and potential overlap
+
+• #205682 tracks the opposite direction, cat → split, including dtype promotion. #99686 tracks a permutation of pieces. The example below concatenates all pieces in their original order.
+https://github.com/pytorch/pytorch/issues/205682
+https://github.com/pytorch/pytorch/issues/99686
+
+• #208780 and open PR #208937 cover the same fresh-storage requirement in an optional pre-grad pass in split_cat.py. Our examples exercise the post-grad replacement in post_grad.py with default settings.
+https://github.com/pytorch/pytorch/issues/208780
+https://github.com/pytorch/pytorch/pull/208937
+
+• Open PR #198735 addresses newly introduced input/output aliasing across Inductor, overlapping the second symptom. Its output repair occurs after lowering. The first example computes wrong numbers inside the graph before output repair.
+https://github.com/pytorch/pytorch/pull/198735
+
+• Open PR #208893 concerns larger GPU concatenations, while #175325 concerns storage offsets following linear QKV fusion. Both provide related layout-sensitive examples.
+https://github.com/pytorch/pytorch/pull/208893
+https://github.com/pytorch/pytorch/issues/175325
+
+Scoped searches included the exact matcher and replacement names as well as combinations of split_with_sizes, cat, alias, storage_offset, as_strided, and wrong result. Recheck current issues and PRs before posting.

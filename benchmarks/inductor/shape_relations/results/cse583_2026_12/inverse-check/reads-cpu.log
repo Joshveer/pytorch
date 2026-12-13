@@ -1,0 +1,10 @@
+test_splitwithsizes_cat (test_pattern_matcher.TestPatternMatcher.test_splitwithsizes_cat) ... ok
+test_splitwithsizes_cat_negative_dim (test_pattern_matcher.TestPatternMatcher.test_splitwithsizes_cat_negative_dim) ... ok
+test_splitwithsizes_cat_omitted_dim (test_pattern_matcher.TestPatternMatcher.test_splitwithsizes_cat_omitted_dim) ... ok
+test_splitwithsizes_cat_pointwise_layout (test_pattern_matcher.TestPatternMatcher.test_splitwithsizes_cat_pointwise_layout) ... ok
+test_splitwithsizes_cat_storage_relative_read (test_pattern_matcher.TestPatternMatcher.test_splitwithsizes_cat_storage_relative_read) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 15.196s
+
+OK

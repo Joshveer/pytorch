@@ -1,0 +1,2 @@
+{'contiguous': 2882, 'last_stride_one': 2630, 'contiguous failures': 168, 'last_input_gt1': 2504, 'last_target_gt1': 1493, 'input_gt1': 2153, 'target_gt1': 83}
+First mismatches {'contiguous': ((1, 1), (0, 0), (1, 1, 1), (0, 0, 0), (1, 1, 1))}

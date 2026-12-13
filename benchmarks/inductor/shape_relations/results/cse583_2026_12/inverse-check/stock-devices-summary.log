@@ -1,0 +1,4 @@
+test_split_cat_pointwise_layout_cpu (test_torchinductor.CpuTests.test_split_cat_pointwise_layout_cpu) ... FAIL
+test_split_cat_storage_relative_gradient_cpu (test_torchinductor.CpuTests.test_split_cat_storage_relative_gradient_cpu) ... FAIL
+test_split_cat_pointwise_layout_mps (test_torchinductor.GPUTests.test_split_cat_pointwise_layout_mps) ... FAIL
+test_split_cat_storage_relative_gradient_mps (test_torchinductor.GPUTests.test_split_cat_storage_relative_gradient_mps) ... FAIL

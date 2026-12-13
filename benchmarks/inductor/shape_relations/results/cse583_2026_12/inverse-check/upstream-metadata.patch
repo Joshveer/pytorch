@@ -1,0 +1,18 @@
+--- a/torch/_inductor/fx_passes/post_grad.py
++++ b/torch/_inductor/fx_passes/post_grad.py
+@@ -1486,6 +1486,15 @@
+     if cat_items_args_order != list(range(len(split_sizes))):
+         return False
+ 
++    # The copy may feed a storage-relative read, or escape as an output.
++    if any(user.op == "output" for user in _storage_users(cat_node)):
++        return False
++    if not same_tensor_meta(
++        cat_node,
++        match.kwargs["input_"],
++        skip_storage_offset=not _depends_on_storage_offset(cat_node),
++    ):
++        return False
+     # The cat is a fresh copy of the input, like a clone in remove_noop_ops.
+     return not _aliased_by_writing_op(cat_node, [match.kwargs["input_"]])
+ 

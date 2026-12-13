@@ -1,0 +1,13 @@
+{"version": "2.15.0", "sha": "d0f2af8b66b20da4baa50644c0cd3f887a2eae2e", "device": "cpu"}
+{"dynamic": false, "case": "offset", "read": true, "diff": 4, "compiled": [1.0, 2.0, 3.0, 4.0], "eager": [5.0, 6.0, 7.0, 8.0], "alias": false}
+{"dynamic": false, "case": "offset", "read": false, "diff": 0, "compiled": [4.0, 5.0, 6.0, 7.0], "eager": [4.0, 5.0, 6.0, 7.0], "alias": true}
+{"dynamic": false, "case": "transpose", "read": true, "diff": 3, "compiled": [1.0, 2.0, 3.0, 4.0], "eager": [1.0, 5.0, 9.0, 13.0], "alias": false}
+{"dynamic": false, "case": "transpose", "read": false, "diff": 0, "compiled": [0.0, 4.0, 8.0, 12.0], "eager": [0.0, 4.0, 8.0, 12.0], "alias": false}
+{"dynamic": false, "case": "plain", "read": true, "diff": 4, "compiled": [13.0, 14.0, 15.0, 16.0], "eager": [1.0, 2.0, 3.0, 4.0], "alias": false}
+{"dynamic": false, "case": "plain", "read": false, "diff": 0, "compiled": [0.0, 1.0, 2.0, 3.0], "eager": [0.0, 1.0, 2.0, 3.0], "alias": true}
+{"dynamic": true, "case": "offset", "read": true, "diff": 4, "compiled": [1.0, 2.0, 3.0, 4.0], "eager": [5.0, 6.0, 7.0, 8.0], "alias": false}
+{"dynamic": true, "case": "offset", "read": false, "diff": 0, "compiled": [4.0, 5.0, 6.0, 7.0], "eager": [4.0, 5.0, 6.0, 7.0], "alias": true}
+{"dynamic": true, "case": "transpose", "read": true, "diff": 3, "compiled": [1.0, 2.0, 3.0, 4.0], "eager": [1.0, 5.0, 9.0, 13.0], "alias": false}
+{"dynamic": true, "case": "transpose", "read": false, "diff": 0, "compiled": [0.0, 4.0, 8.0, 12.0], "eager": [0.0, 4.0, 8.0, 12.0], "alias": false}
+{"dynamic": true, "case": "plain", "read": true, "diff": 4, "compiled": [13.0, 14.0, 15.0, 16.0], "eager": [1.0, 2.0, 3.0, 4.0], "alias": false}
+{"dynamic": true, "case": "plain", "read": false, "diff": 0, "compiled": [0.0, 1.0, 2.0, 3.0], "eager": [0.0, 1.0, 2.0, 3.0], "alias": true}

@@ -1,0 +1,94 @@
+{
+  "baseline": [
+    {
+      "2D to 3D control": {
+        "kernels": 1,
+        "queued_us": 24.93425,
+        "synchronized_us": 217.53125
+      },
+      "2D to 4D small": {
+        "kernels": 2,
+        "queued_us": 27.7151640625,
+        "synchronized_us": 207.503890625
+      },
+      "2D to 4D large": {
+        "kernels": 2,
+        "queued_us": 90.4326171875,
+        "synchronized_us": 291.334625
+      },
+      "4D to 2D large": {
+        "kernels": 1,
+        "queued_us": 73.01529687499999,
+        "synchronized_us": 252.929671875
+      }
+    },
+    {
+      "2D to 3D control": {
+        "kernels": 1,
+        "queued_us": 22.86784375,
+        "synchronized_us": 200.97199999999998
+      },
+      "2D to 4D small": {
+        "kernels": 2,
+        "queued_us": 27.2080078125,
+        "synchronized_us": 183.238265625
+      },
+      "2D to 4D large": {
+        "kernels": 2,
+        "queued_us": 91.2766875,
+        "synchronized_us": 288.442078125
+      },
+      "4D to 2D large": {
+        "kernels": 1,
+        "queued_us": 73.8095703125,
+        "synchronized_us": 255.78840624999998
+      }
+    }
+  ],
+  "patched": [
+    {
+      "2D to 3D control": {
+        "kernels": 1,
+        "queued_us": 28.9993515625,
+        "synchronized_us": 206.31379687499998
+      },
+      "2D to 4D small": {
+        "kernels": 1,
+        "queued_us": 25.0540390625,
+        "synchronized_us": 188.5924375
+      },
+      "2D to 4D large": {
+        "kernels": 1,
+        "queued_us": 289.754234375,
+        "synchronized_us": 496.041
+      },
+      "4D to 2D large": {
+        "kernels": 1,
+        "queued_us": 74.97428125,
+        "synchronized_us": 258.86134375
+      }
+    },
+    {
+      "2D to 3D control": {
+        "kernels": 1,
+        "queued_us": 25.1064453125,
+        "synchronized_us": 202.97982812499998
+      },
+      "2D to 4D small": {
+        "kernels": 1,
+        "queued_us": 25.62109375,
+        "synchronized_us": 288.52212499999996
+      },
+      "2D to 4D large": {
+        "kernels": 1,
+        "queued_us": 309.0846328125,
+        "synchronized_us": 571.12109375
+      },
+      "4D to 2D large": {
+        "kernels": 1,
+        "queued_us": 75.286453125,
+        "synchronized_us": 255.44140625
+      }
+    }
+  ]
+}

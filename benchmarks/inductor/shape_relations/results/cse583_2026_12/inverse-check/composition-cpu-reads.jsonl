@@ -1,0 +1,8 @@
+{"variant": "clone-view", "dynamic": false, "expected": [5.0, 6.0, 7.0, 8.0], "actual": [5.0, 6.0, 7.0, 8.0], "matches": 1, "correct": true}
+{"variant": "clone-view", "dynamic": true, "expected": [5.0, 6.0, 7.0, 8.0], "actual": [5.0, 6.0, 7.0, 8.0], "matches": 1, "correct": true}
+{"variant": "view-clone", "dynamic": false, "expected": [5.0, 6.0, 7.0, 8.0], "actual": [5.0, 6.0, 7.0, 8.0], "matches": 1, "correct": true}
+{"variant": "view-clone", "dynamic": true, "expected": [5.0, 6.0, 7.0, 8.0], "actual": [5.0, 6.0, 7.0, 8.0], "matches": 1, "correct": true}
+{"variant": "clone-transpose", "dynamic": false, "expected": [5.0, 9.0, 13.0, 17.0], "actual": [5.0, 9.0, 13.0, 17.0], "matches": 0, "correct": true}
+{"variant": "clone-transpose", "dynamic": true, "expected": [5.0, 9.0, 13.0, 17.0], "actual": [5.0, 9.0, 13.0, 17.0], "matches": 0, "correct": true}
+{"variant": "view", "dynamic": false, "expected": [5.0, 6.0, 7.0, 8.0], "actual": [5.0, 6.0, 7.0, 8.0], "matches": 1, "correct": true}
+{"variant": "view", "dynamic": true, "expected": [5.0, 6.0, 7.0, 8.0], "actual": [5.0, 6.0, 7.0, 8.0], "matches": 1, "correct": true}

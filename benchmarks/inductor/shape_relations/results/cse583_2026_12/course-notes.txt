@@ -1,0 +1,50 @@
+CSE 583 | When does dynamic-shape fusion help?
+
+The clearest finding is that the dimension allowed to change matters. A model
+can accept different sequence lengths while keeping the width of each token
+fixed. Those two kinds of flexibility led to very different results.
+
+What we changed
+
+PyTorch Inductor combines operations into GPU programs called kernels. Our
+team taught it to use shape relationships it already knows, check useful
+equalities at runtime, and simplify operations when their shapes permit it.
+A runtime check is called a guard. If it fails, PyTorch may need to compile
+another version of the program.
+
+What held up
+
+We compared project base c7963399 with b5a0aeeb on 23 workloads, using both
+static and dynamic shapes. Speedup means original time divided by team time.
+Medium split-head softmax ran 6.33× faster on Apple M2 in alternating runs,
+1.23× on NVIDIA A40 and 1.30× on RTX PRO 6000 Blackwell in the main runs.
+
+On M2 we held the timed input at 2 × 512 × 512. When only width was dynamic,
+softmax, LayerNorm and RMSNorm followed by a head split went from two kernels
+to one and ran 5.82–7.56× faster. With only sequence length dynamic, both
+compilers already generated one kernel. The small fixed-width decoders also
+showed little change on M2 and A40, about 1× across mixed sequence lengths.
+
+What limited the gains
+
+On M2, the scheduler guarded the larger of two independent calculations.
+Together they took about 45 µs per call. When the tables swapped sizes,
+the graph kept its original choice and time rose to 150–152 µs. On A40 a separate
+statistics workload saved about 7 µs per matching call but spent 541–628 ms
+on the first mismatch. A short run can lose the entire warm-time benefit.
+
+What changed in 7d193ca6
+
+The M2 refresh passed all eight cat-then-split layout checks, including two
+that previously failed. A fused reshape still slowed from 98 to 1,034 µs.
+A separate local prototype simplified the output address and took 83 µs,
+about 1.19× faster than the original base. This prototype is unmerged.
+
+Limits
+
+The NVIDIA runs used b5a0aeeb. M2 used team compiler files on a nightly
+runtime. The decoder used random weights and synthetic tokens. Blackwell
+XSA timings varied across passes. Both revisions disagreed with eager BF16
+XSA gradients on all three GPUs, so we excluded those speedups.
+
+See results.html, dimensions/sweep.jsonl, guards.html and updates/7d193ca6/.

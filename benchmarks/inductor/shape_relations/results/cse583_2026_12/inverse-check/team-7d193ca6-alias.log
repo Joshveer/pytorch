@@ -1,0 +1,12 @@
+7cf0bf7e399995dea0d57e0c7ba51010757c7ec0 input after mutating result: -1.0
+Traceback (most recent call last):
+  File "outputs/project-eval/inverse-check/alias.py", line 16, in <module>
+    torch.testing.assert_close(x, saved)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "work/team-7d193ca6/lib/python3.13/site-packages/torch/testing/_comparison.py", line 1689, in assert_close
+    raise error_metas[0].to_error(msg)
+AssertionError: Tensor-likes are not close!
+
+Mismatched elements: 1 / 16 (6.2%)
+Greatest absolute difference: 1.0 at index (0, 0) (up to 1e-05 allowed)
+Greatest relative difference: inf at index (0, 0) (up to 1.3e-06 allowed)

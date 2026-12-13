@@ -1,0 +1,2 @@
+W1211 16:40:37.183000 20794 sources/c7963399/torch/_inductor/codegen/mps.py:217] [0/0] float64 cast requested, probably from tensorify_python_scalars
+W1211 16:40:37.190000 20794 sources/c7963399/torch/_inductor/codegen/mps.py:217] [0/0] float64 cast requested, probably from tensorify_python_scalars

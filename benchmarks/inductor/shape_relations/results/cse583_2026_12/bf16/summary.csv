@@ -1,0 +1,13 @@
+device,variant,seed,identical_outputs,identical_gradients,vs_eager_output_mismatches,vs_eager_gradient_mismatches,vs_fp32_output_mismatches,vs_fp32_gradient_mismatches,eager_vs_fp32_output_mismatches,eager_vs_fp32_gradient_mismatches
+M2,xsa_unsqueeze,583,True,True,0,4158,0,0,0,4157
+M2,xsa_unsqueeze,584,True,True,0,5314,0,0,0,5316
+M2,xsa_unsqueeze,585,True,True,0,4429,0,0,0,4435
+M2,xsa_expand,583,True,True,0,3495,0,3169,0,4160
+M2,xsa_expand,584,True,True,0,4340,0,3600,0,5323
+M2,xsa_expand,585,True,True,0,2977,0,3165,0,4432
+A40,xsa_unsqueeze,583,True,True,0,4007,0,0,0,4011
+A40,xsa_unsqueeze,584,True,True,0,4090,0,0,0,4088
+A40,xsa_unsqueeze,585,True,True,0,4448,0,0,0,4445
+A40,xsa_expand,583,True,True,0,3612,0,2736,0,4010
+A40,xsa_expand,584,True,True,0,3072,0,3235,0,4084
+A40,xsa_expand,585,True,True,0,3832,0,3365,0,4439

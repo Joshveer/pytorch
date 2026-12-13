@@ -1,0 +1,21 @@
+F
+======================================================================
+FAIL: test_symbolic_view_keeps_trailing_stride (__main__.TestTrailingSingleton.test_symbolic_view_keeps_trailing_stride)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "work/reshape-investigation/acceptance/unguarded/singleton_regression.py", line 33, in test_symbolic_view_keeps_trailing_stride
+    self.assertEqual(actual.stride(), expected.stride())
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Tuples differ: (5*s16*s20, 5*s16, 5, 1, 1) != (60, 20, 5, 1, 9)
+
+First differing element 4:
+1
+9
+
+- (20*s20, 20, 5, 1, 1)
++ (60, 20, 5, 1, 9)
+
+----------------------------------------------------------------------
+Ran 1 test in 0.231s
+
+FAILED (failures=1)

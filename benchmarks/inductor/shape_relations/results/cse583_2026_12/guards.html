@@ -1,0 +1,50 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Which width does Inductor guard?</title>
+<style>body{font:16px/1.55 system-ui;color:#193640;max-width:940px;margin:4vw auto;padding:0 24px}p{max-width:80ch}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{text-align:right;padding:7px;border-bottom:1px solid #bfd0d5}
+th{background:#e3f2f3}td:first-child,th:first-child{text-align:left}h2{margin-top:2em}</style>
+<a href="results.html">All benchmarks</a>
+<h1>What happens when the larger table changes?</h1>
+<p>Each of two independent operations multiplies a row of numbers together and uses the result to scale a second row. Within a pair, matching row widths can unlock faster code. One operation uses a 1024 × 257 table and the other uses 23 × 48. We exchange their sizes while preserving the width matches.</p>
+<h2>The compiled function keeps its first choice</h2>
+<p>Each row below uses one live compiled function on Apple M2, with matching widths in both operations. Each ordering passed the eager comparison for original, swapped and original sizes. Each used one graph. Values are median microseconds per call over 24 blocks of 48 calls. We alternated the two sizes within a process.</p>
+<table><tr><th>Initially larger</th><th>Speculation</th><th>First larger (µs)</th><th>Second larger (µs)</th></tr>
+<tr><td>first</td><td>off</td><td>164.05</td><td>156.27</td></tr>
+<tr><td>first</td><td>on</td><td>45.06</td><td>151.85</td></tr>
+<tr><td>second</td><td>off</td><td>153.73</td><td>154.92</td></tr>
+<tr><td>second</td><td>on</td><td>150.44</td><td>44.65</td></tr>
+</table>
+<h2>Reusing cached code has the same effect</h2>
+<p>We reset Dynamo between the two sizes. With the compiler cache enabled, the second size reused the first choice. With caches disabled, each fresh compilation chose the larger table. To infer which equality was guarded, we changed only the second width match, then only the first. The first mismatch that triggered a new graph identifies the guarded pair. All four combinations of matching widths passed for each case.</p>
+<h3>M2</h3>
+<table><tr><th>Initial size leader</th><th>Cache</th><th>Now larger</th><th>FX hits</th><th>Guarded</th><th>Graph counts</th></tr>
+<tr><td>first</td><td>off</td><td>first</td><td>0</td><td>first</td><td>1 → 2 → 2 → 2</td></tr>
+<tr><td>first</td><td>off</td><td>second</td><td>0</td><td>second</td><td>2 → 2 → 2 → 2</td></tr>
+<tr><td>first</td><td>on</td><td>first</td><td>0</td><td>first</td><td>1 → 2 → 2 → 2</td></tr>
+<tr><td>first</td><td>on</td><td>second</td><td>2</td><td>first</td><td>1 → 2 → 2 → 2</td></tr>
+<tr><td>second</td><td>off</td><td>second</td><td>0</td><td>second</td><td>2 → 2 → 2 → 2</td></tr>
+<tr><td>second</td><td>off</td><td>first</td><td>0</td><td>first</td><td>1 → 2 → 2 → 2</td></tr>
+<tr><td>second</td><td>on</td><td>second</td><td>0</td><td>second</td><td>2 → 2 → 2 → 2</td></tr>
+<tr><td>second</td><td>on</td><td>first</td><td>2</td><td>second</td><td>2 → 2 → 2 → 2</td></tr>
+</table>
+<h2>What if both pairs have to match?</h2>
+<p>A local prototype combines two independent candidates into one check. It can optimize both operations when both pairs match. When just one pair matches, the fallback loses an optimization the original scheduler could still use. The tradeoff depends on which shapes arrive together.</p>
+<p>On the M2 we compared speculation disabled, the team scheduler, and the local joint check. Each process evaluated eight inputs and checked them against eager execution. Both guarded modes compiled two graphs, versus one with speculation disabled. The table reports both runs in µs per call. Each run used 12 blocks of 32 warm calls. The second pass reversed compiler order. A third starting condition (both mismatched) is included in the CSV.</p>
+<table><tr><th>Initially larger</th><th>Now larger</th><th>Widths match</th><th>Off</th><th>Team</th><th>Joint</th></tr>
+<tr><td>first</td><td>first</td><td>both</td><td>163.0 / 177.9</td><td>102.6 / 45.2</td><td>42.3 / 61.2</td></tr>
+<tr><td>first</td><td>first</td><td>first only</td><td>167.8 / 180.3</td><td>97.4 / 45.1</td><td>157.9 / 182.7</td></tr>
+<tr><td>first</td><td>first</td><td>second only</td><td>168.0 / 185.0</td><td>173.5 / 158.5</td><td>159.9 / 206.3</td></tr>
+<tr><td>first</td><td>first</td><td>neither</td><td>168.4 / 181.9</td><td>175.4 / 158.5</td><td>180.2 / 199.5</td></tr>
+<tr><td>first</td><td>second</td><td>both</td><td>164.9 / 183.0</td><td>163.0 / 152.4</td><td>42.4 / 69.1</td></tr>
+<tr><td>first</td><td>second</td><td>first only</td><td>168.2 / 182.1</td><td>187.2 / 157.2</td><td>162.1 / 209.8</td></tr>
+<tr><td>first</td><td>second</td><td>second only</td><td>164.1 / 188.4</td><td>196.7 / 156.6</td><td>171.6 / 203.6</td></tr>
+<tr><td>first</td><td>second</td><td>neither</td><td>168.7 / 186.1</td><td>189.2 / 160.5</td><td>162.1 / 232.3</td></tr>
+<tr><td>second</td><td>first</td><td>both</td><td>160.4 / 167.5</td><td>163.2 / 167.0</td><td>42.6 / 42.9</td></tr>
+<tr><td>second</td><td>first</td><td>first only</td><td>160.1 / 162.3</td><td>158.1 / 171.5</td><td>154.8 / 157.2</td></tr>
+<tr><td>second</td><td>first</td><td>second only</td><td>168.4 / 168.2</td><td>179.9 / 174.9</td><td>168.3 / 164.1</td></tr>
+<tr><td>second</td><td>first</td><td>neither</td><td>167.1 / 166.8</td><td>164.3 / 175.7</td><td>191.5 / 164.5</td></tr>
+<tr><td>second</td><td>second</td><td>both</td><td>163.2 / 176.9</td><td>50.8 / 63.9</td><td>64.3 / 43.8</td></tr>
+<tr><td>second</td><td>second</td><td>first only</td><td>160.4 / 164.8</td><td>163.6 / 178.6</td><td>161.1 / 162.2</td></tr>
+<tr><td>second</td><td>second</td><td>second only</td><td>163.5 / 160.9</td><td>49.9 / 74.7</td><td>167.8 / 159.6</td></tr>
+<tr><td>second</td><td>second</td><td>neither</td><td>171.6 / 162.1</td><td>162.1 / 166.6</td><td>158.7 / 163.4</td></tr>
+</table>
+<p><a href="two-guards/measurements.csv">All input timings</a> · <a href="two-guards/joint.patch">Local prototype</a></p></html>

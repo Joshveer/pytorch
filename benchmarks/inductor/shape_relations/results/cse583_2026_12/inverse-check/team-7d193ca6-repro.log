@@ -1,0 +1,14 @@
+2.16.0.dev20261115 7cf0bf7e399995dea0d57e0c7ba51010757c7ec0
+(4, 1) 4 [5.0, 6.0, 7.0, 8.0] [1.0, 2.0, 3.0, 4.0]
+(1, 4) 0 [1.0, 5.0, 9.0, 13.0] [1.0, 2.0, 3.0, 4.0]
+Traceback (most recent call last):
+  File "outputs/project-eval/inverse-check/repro.py", line 22, in <module>
+    torch.testing.assert_close(actual, expected)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "work/team-7d193ca6/lib/python3.13/site-packages/torch/testing/_comparison.py", line 1689, in assert_close
+    raise error_metas[0].to_error(msg)
+AssertionError: Tensor-likes are not close!
+
+Mismatched elements: 4 / 4 (100.0%)
+Greatest absolute difference: 4.0 at index (0,) (up to 1e-05 allowed)
+Greatest relative difference: 0.800000011920929 at index (0,) (up to 1.3e-06 allowed)

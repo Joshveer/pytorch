@@ -1,0 +1,176 @@
+[
+  {
+    "name": "offset",
+    "stride": [
+      60,
+      20,
+      5,
+      1
+    ],
+    "offset": 15,
+    "alias": true
+  },
+  {
+    "name": "copy",
+    "stride": [
+      60,
+      20,
+      5,
+      1
+    ],
+    "offset": 0,
+    "alias": false
+  },
+  {
+    "name": "singleton",
+    "stride": [
+      120,
+      40,
+      5,
+      1
+    ],
+    "offset": 15,
+    "alias": true
+  },
+  {
+    "name": "empty",
+    "stride": [
+      60,
+      20,
+      5,
+      1
+    ],
+    "offset": 15,
+    "alias": true
+  },
+  {
+    "name": "channels_last",
+    "stride": [
+      40,
+      20,
+      4,
+      1
+    ],
+    "offset": 0,
+    "alias": false
+  },
+  {
+    "name": "stride2",
+    "stride": [
+      120,
+      40,
+      10,
+      2
+    ],
+    "offset": 0,
+    "alias": true
+  },
+  {
+    "name": "large",
+    "op": "amax",
+    "graphs": 1,
+    "gradient": "pass"
+  },
+  {
+    "name": "small",
+    "op": "amax",
+    "graphs": 2,
+    "gradient": "pass"
+  },
+  {
+    "name": "cross",
+    "op": "amax",
+    "graphs": 2,
+    "gradient": "pass"
+  },
+  {
+    "name": "large",
+    "op": "amax",
+    "graphs": 2,
+    "gradient": "pass"
+  },
+  {
+    "name": "control",
+    "op": "amax",
+    "graphs": 3,
+    "gradient": "pass"
+  },
+  {
+    "name": "rank5",
+    "op": "amax",
+    "graphs": 4,
+    "gradient": "pass"
+  },
+  {
+    "name": "large",
+    "op": "sum",
+    "graphs": 1,
+    "gradient": "pass"
+  },
+  {
+    "name": "small",
+    "op": "sum",
+    "graphs": 2,
+    "gradient": "pass"
+  },
+  {
+    "name": "cross",
+    "op": "sum",
+    "graphs": 2,
+    "gradient": "pass"
+  },
+  {
+    "name": "large",
+    "op": "sum",
+    "graphs": 2,
+    "gradient": "pass"
+  },
+  {
+    "name": "control",
+    "op": "sum",
+    "graphs": 3,
+    "gradient": "pass"
+  },
+  {
+    "name": "rank5",
+    "op": "sum",
+    "graphs": 4,
+    "gradient": "pass"
+  },
+  {
+    "name": "large",
+    "op": "mean",
+    "graphs": 1,
+    "gradient": "pass"
+  },
+  {
+    "name": "small",
+    "op": "mean",
+    "graphs": 2,
+    "gradient": "pass"
+  },
+  {
+    "name": "cross",
+    "op": "mean",
+    "graphs": 2,
+    "gradient": "pass"
+  },
+  {
+    "name": "large",
+    "op": "mean",
+    "graphs": 2,
+    "gradient": "pass"
+  },
+  {
+    "name": "control",
+    "op": "mean",
+    "graphs": 3,
+    "gradient": "pass"
+  },
+  {
+    "name": "rank5",
+    "op": "mean",
+    "graphs": 4,
+    "gradient": "pass"
+  }
+]
