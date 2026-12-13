@@ -4254,7 +4254,8 @@ def _reshape_view_helper(a: TensorLikeType, *shape, allow_copy: bool) -> TensorL
         else:
             return _a
 
-    if is_contiguous_or_false(a):
+    contiguous = is_contiguous_or_false(a)
+    if contiguous:
         # Special-cases for nd_to_1d
         if len(shape) == 1 and a.ndim > 1:
             return torch.as_strided(a, [a.numel()], [1])
@@ -4269,6 +4270,20 @@ def _reshape_view_helper(a: TensorLikeType, *shape, allow_copy: bool) -> TensorL
         a.numel() == shape_numel,
         lambda: f"Could not reshape a tensor with shape {a.shape} as a tensor with shape {shape}!",
     )
+
+    # Greedy splits specialize on divisibility of intermediate dimensions.
+    # For dense, nondegenerate views the target sizes determine all strides.
+    # Keep the general path for singleton axes with noncanonical strides.
+    if (
+        a.ndim == 2
+        and len(shape) > a.ndim
+        and builtins.any(isinstance(s, torch.SymInt) for s in shape)
+        and contiguous
+    ):
+        from torch.fx.experimental.symbolic_shapes import statically_known_true
+
+        if builtins.all(statically_known_true(s > 1) for s in (*a.shape, *shape)):
+            return torch.as_strided(a, shape, utils.make_contiguous_strides_for(shape))
 
     # Handles general case: a 1+D tensor reshaped into a distinct 1+D shape
     return _reshape_view_helper_core_alg(a, shape, allow_copy)

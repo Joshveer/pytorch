@@ -33,6 +33,22 @@ from torch.testing._internal.common_utils import (
 class RecompileTests(torch._dynamo.test_case.TestCase):
     hw_classification = HardwareClassification.GENERIC
 
+    def test_dynamic_contiguous_view_reuses_graph(self):
+        def fn(x, target):
+            return x.view(target.shape)
+
+        count = torch._dynamo.testing.CompileCounter()
+        compiled = torch.compile(fn, fullgraph=True, dynamic=True, backend=count)
+        # Only the first view can split each source dimension independently.
+        for rows, cols, shape in [(40, 84, (5, 8, 12, 7)), (8, 15, (2, 3, 4, 5))]:
+            x = torch.arange(rows * cols + 9)[9:].view(rows, cols)
+            target = torch.empty(shape)
+            actual = compiled(x, target)
+            torch.testing.assert_close(actual, fn(x, target), check_stride=True)
+            self.assertEqual(actual.storage_offset(), 9)
+            self.assertTrue(torch._C._is_alias_of(actual, x))
+        self.assertEqual(count.frame_count, 1)
+
     def test_automatic_dynamic_reduce_recompiles(self):
         # Test the counterfactual, lots of recompiles without this config
         def foo(x, y):
