@@ -27,6 +27,7 @@ expressions structurally instead of asking what is known about them.
 | A3 Range splitting/tiling | exact quotient, product equality | `SIMDKernel._split_iteration_ranges` raised `CantSplit` | 7381c5c, 2e34687, de07e92 |
 | A4 FX pattern side conditions | symbolic width equality | cat/split, slice-of-cat, batch-linear matchers required concrete ints or compared SymInts to FX nodes | ec00587, 2d44d6d, c18dc4d, a964bcc, 01d544c (shape keys) |
 | A5 Loop reordering | size symbols in strides are not loop variables | `MemoryDep.decide_loop_order_to_match` read `d0 + s0*d1` as a broadcast | 4d38a65 |
+| A6 Contiguous reshape strides | known contiguous layout and nondegenerate extents | `_reshape_view_helper` derived quotient strides when splitting 2-D inputs into higher ranks | 72fd32d0 |
 
 **How A is generalized.** Instead of patching one structural `==` at a time,
 every fusion and tiling extent comparison goes through
@@ -79,6 +80,13 @@ Covered cases, each matching the static-shape kernel count:
   `x.amax(0, keepdim=True) * y` in training (forward 2 before, 1 now;
   backward 4 before, 2 now; `test_outer_dimension_reduction_epilogue_dynamic`).
   Static fuses it only in the loop-reorder round, which A5 had blocked.
+
+A6 also matters after fusion. For a contiguous 2-D input and a symbolic
+higher-rank target with all extents provably greater than one, the target
+shape determines the strides. The fast path avoids intermediate divisibility
+guards. Two different valid factorizations now reuse one Dynamo graph
+(`test_dynamic_contiguous_view_reuses_graph`). The large M2 reduction
+epilogue keeps one kernel and uses a flat output index.
 
 ### B. Speculative fusion (add a guard, keep the unfused fallback)
 
