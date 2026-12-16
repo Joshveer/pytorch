@@ -1,3 +1,115 @@
+# CSE 583 fork: dynamic-shape fusion in TorchInductor
+
+This fork (branch `cse583/shape-relation-fusion`) changes TorchInductor so it
+can fuse kernels when shapes are dynamic. It makes Inductor use the shape facts
+ShapeEnv already knows, such as divisibility and product equalities across
+reshapes. When fusion is blocked only by an equality of backed sizes that
+cannot be proven, Inductor installs one guard per graph on that equality and
+fuses. Dynamo's guard cache keeps the unfused graph as the fallback for
+unequal shapes. The branch also adds several shape-proven Metal (MPS)
+simplifications. All changes are in Python, so after the first native build,
+edits to compiler sources need no rebuild.
+
+The rest of this file is the upstream PyTorch README.
+
+## Setup and build
+
+Build from source. A released torch wheel does not contain these changes.
+
+```sh
+git submodule update --init --recursive
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+**macOS / Apple Silicon (MPS):**
+
+```sh
+PATH="$PWD/.venv/bin:$PATH" CMAKE_PREFIX_PATH="$PWD/.venv" \
+CMAKE_BUILD_TYPE=Release MAX_JOBS=8 USE_MPS=1 USE_CUDA=0 \
+USE_DISTRIBUTED=0 BUILD_TEST=0 \
+  .venv/bin/python -m pip install -e . -v --no-build-isolation
+```
+
+Lower `MAX_JOBS` if the machine runs short of memory. Inductor's generated CPU
+kernels need OpenMP at runtime (`brew install libomp`). If `libomp.dylib`
+fails to load, set `DYLD_LIBRARY_PATH` to its directory.
+
+**Linux / NVIDIA (CUDA + Triton):** first install the pinned Triton with
+`bash scripts/install_triton_wheel.sh`, then build with `USE_CUDA=1 USE_MPS=0`.
+[`benchmarks/inductor/shape_relations/CUDA.md`](benchmarks/inductor/shape_relations/CUDA.md)
+gives the full commands.
+
+The `torch._inductor.config.guarded_shape_fusion` option (default `True` on
+this branch) controls guarded fusion. Set it to `False` to compare against
+fusion without speculative guards.
+
+## Run the tests
+
+```sh
+export TORCHINDUCTOR_COMPILE_THREADS=1
+env -u PYTHONPATH .venv/bin/python test/inductor/test_shape_relation_fusion.py -v
+env -u PYTHONPATH .venv/bin/python test/inductor/test_general_shape_fusion.py -v
+env -u PYTHONPATH .venv/bin/python test/inductor/test_symbolic_batch_linear.py -v
+env -u PYTHONPATH .venv/bin/python test/inductor/test_loop_ordering.py -v
+```
+
+Add `-k <name>` to select specific tests, for example
+`test_shape_relation_fusion.py TestXSAShapeFusionMPS -v`.
+`tools/inductor/shape_relation_local_test.py` first checks that the imported
+torch is this editable checkout, then runs the main suite.
+
+## Run the benchmarks
+
+All benchmark code is in `benchmarks/inductor/shape_relations/`. Each runner
+compares the fixed compiler with a pinned baseline revision in the same
+process. Write each run to a new output directory, such as `agent_space/...`,
+and do not overwrite the recorded `results/` folders.
+
+```sh
+BENCH=benchmarks/inductor/shape_relations
+OUT=agent_space/shape-bench
+COMMIT=$(.venv/bin/python -c "import torch; print(torch.version.git_version)")
+
+# Main workloads (split heads after softmax, RMSNorm or LayerNorm; equal/unequal widths)
+env -u PYTHONPATH TORCHINDUCTOR_COMPILE_THREADS=1 .venv/bin/python $BENCH/bench.py \
+  --device mps --expected-build-commit $COMMIT --output $OUT/run1/results.json --seed 1
+env -u PYTHONPATH TORCHINDUCTOR_COMPILE_THREADS=1 .venv/bin/python $BENCH/bench.py \
+  --device mps --expected-build-commit $COMMIT --output $OUT/run2/results.json --seed 2
+.venv/bin/python $BENCH/summarize.py --results-dir $OUT
+```
+
+- To run a quick smoke test, add `--rounds 2 --only softmax-original,equality-equal-original`.
+- `reductions.py` (with `summarize_reductions.py`) and `matmul.py` are the
+  reduction and matmul-batching benchmarks for MPS. They take the same
+  `--expected-build-commit` and `--output` flags.
+- On CUDA, `run_cuda.py --expected-build-commit $COMMIT --output-dir $OUT` runs
+  the regression tests, the full XSA reproductions and the paired timings.
+  [`CUDA.md`](benchmarks/inductor/shape_relations/CUDA.md) has the details.
+- The final CSE 583 study (Apple M2, NVIDIA A40 and RTX PRO 6000 Blackwell)
+  is in
+  [`results/cse583_2026_12/`](benchmarks/inductor/shape_relations/results/cse583_2026_12/README.md).
+  [`method.txt`](benchmarks/inductor/shape_relations/results/cse583_2026_12/method.txt)
+  covers both rerunning the measurements (`bash run.sh mps|cuda /path/to/python`,
+  run from a scratch copy of that folder) and recomputing the report from the
+  recorded data without a GPU.
+
+## Where to look
+
+| Area | Files |
+|---|---|
+| Overview of every fix, grouped by mechanism | `tools/inductor/missed_fusion_taxonomy.md` (start here) |
+| Design notes | `tools/inductor/shape_relation_fusion.md`, `general_shape_fusion.md`, `symbolic_batch_linear.md` |
+| Symbolic simplification and equality proofs | `torch/_inductor/sizevars.py` |
+| Speculative guarded fusion | `torch/_inductor/scheduler.py` (`_fuse_speculatively`), `torch/_inductor/fx_passes/shape_relation_fusion.py` (guard helpers) |
+| Range splitting and fusion numel checks | `torch/_inductor/codegen/simd.py` |
+| Graph rewrites (cat/split, Metal simplifications, batch linear) | `torch/_inductor/fx_passes/post_grad.py`, `pre_grad.py`, `group_batch_fusion.py`, `torch/_inductor/lowering.py` |
+| Contiguous reshape strides | `torch/_refs/__init__.py` (`_reshape_view_helper`) |
+| Tests | `test/inductor/test_shape_relation_fusion.py`, `test_general_shape_fusion.py`, `test_symbolic_batch_linear.py` |
+| Benchmarks and results | `benchmarks/inductor/shape_relations/` (`README.md`, `workloads.py`, `results/`) |
+
+--------------------------------------------------------------------------------
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://github.com/pytorch/pytorch/raw/main/docs/source/_static/img/pytorch-logo-light.png" />
   <source media="(prefers-color-scheme: light)" srcset="https://github.com/pytorch/pytorch/raw/main/docs/source/_static/img/pytorch-logo-dark.png" />
